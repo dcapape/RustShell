@@ -197,6 +197,8 @@ struct App {
     saved: Vec<(isize, u32)>,
     last: Instant,
     clock_minute: i64,
+    /// La que está marcada en la barra como activa.
+    marked: isize,
     desktop_drag_frame: bool,
 }
 impl App {
@@ -207,13 +209,8 @@ impl App {
                 fold(name).as_str(),
                 "arke" | "rustfiles" | "file explorer" | "dosya gezgini"
             ) {
-                if use_arke() {
-                    *name = "RustFiles".into();
-                    *target = arke();
-                } else {
-                    *name = "Dosya Gezgini".into();
-                    *target = system("explorer.exe");
-                }
+                *name = "Dosya Gezgini".into();
+                *target = arke();
             }
         }
         let catalog = app_catalog();
@@ -299,6 +296,7 @@ impl App {
             saved: Vec::new(),
             last: Instant::now(),
             clock_minute: 0,
+            marked: 0,
             desktop_drag_frame: false,
         }
     }
@@ -928,7 +926,7 @@ impl App {
         );
         c.text(
             r(w - 86, 24, 79, 19),
-            &now.format("%d.%m.%Y").to_string(),
+            &now.format("%d/%m/%Y").to_string(),
             11,
             400,
             bar_ink,
@@ -1164,7 +1162,7 @@ impl App {
         c.fill(r(22, 580, w - 44, 1), 0xd1d7e3);
         c.round(r(w - 96, 594, 76, 36), 10, WHITE);
         c.glyph(r(w - 90, 598, 28, 28), "\u{e7e8}", 16, INK);
-        c.text(r(w - 60, 600, 38, 24), "Güç", 12, 500, INK);
+        c.text(r(w - 66, 600, 48, 24), "Güç", 12, 500, INK);
         if let Some(i) = self.menu_focus {
             if let Some(b) = self.menu_focus_rect(i, w) {
                 c.round(b, 18, 0x4385ef);
@@ -1193,7 +1191,7 @@ impl App {
                         c.center(r(x + 6, y + 55, 94, 22), &it.name, 11, 400, INK);
                     } else if i == 2 + n + 3 {
                         c.glyph(r(b.x + 6, b.y + 4, 28, 28), "\u{e7e8}", 16, INK);
-                        c.text(r(b.x + 36, b.y + 6, 38, 24), "Güç", 12, 500, INK);
+                        c.text(r(b.x + 30, b.y + 6, 48, 24), "Güç", 12, 500, INK);
                     } else if i < 2 + n + 3 {
                         let g = [
                             "\u{e892}",
@@ -1208,7 +1206,7 @@ impl App {
                     }
                 } else if i == self.menu_count() - 1 {
                     c.glyph(r(b.x + 6, b.y + 4, 28, 28), "\u{e7e8}", 16, INK);
-                    c.text(r(b.x + 36, b.y + 6, 38, 24), "Güç", 12, 500, INK);
+                    c.text(r(b.x + 30, b.y + 6, 48, 24), "Güç", 12, 500, INK);
                 } else if let Some(it) =
                     platform::results(&self.search, &self.catalog, &self.desktop, &quick_items())
                         .get(i - 2)
@@ -1460,6 +1458,8 @@ impl App {
         let minute = chrono::Utc::now().timestamp() / 60;
         let clock_changed = self.clock_minute != minute;
         self.clock_minute = minute;
+        let active = tasks::foreground();
+        let active_changed = std::mem::replace(&mut self.marked, active) != active;
         if self.settings.options.mac_bar && (tasks_changed || icons_changed) {
             self.dock_dirty = true;
         }
@@ -1469,6 +1469,7 @@ impl App {
                     || icons_changed
                     || content_changed
                     || clock_changed
+                    || active_changed
                     || (self.settings.options.mac_bar && self.dock_dirty))
             {
                 if self.settings.options.mac_bar {
@@ -2267,6 +2268,9 @@ unsafe fn task_context(a: &mut App, task: isize) {
 unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let kind = GetWindowLongPtrW(h, GWLP_USERDATA);
     match m {
+        // El fondo no pasa por delante de las ventanas al pulsarlo, y la barra no les quita el
+        // teclado: si no, nunca encontraría activa la que hay que minimizar.
+        WM_MOUSEACTIVATE if kind == 0 || kind == 1 => MA_NOACTIVATE as LRESULT,
         m if m == WM_APP + 40 && kind == 0 => {
             if let Some(app) = APP.get() {
                 if let Ok(mut a) = app.lock() {
@@ -4324,6 +4328,9 @@ unsafe fn show_menu(a: &mut App) {
         return;
     }
     a.menu_focus = None;
+    a.search.clear();
+    // Por si se ha instalado algo desde la última vez.
+    a.catalog = app_catalog();
     let (w, h) = screen();
     let start = a.start(w);
     let handle = create(
@@ -4432,7 +4439,7 @@ unsafe fn show_network(hwnd: HWND) {
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, ui::wide(label).as_ptr());
     if let Some(bars) = state.bars {
         let signal = if ui::english() {
-            format!("Wi-Fi signal: {}/4", bars.min(4))
+            format!("Señal Wi-Fi: {}/4", bars.min(4))
         } else {
             format!("Wi-Fi sinyali: {}/4", bars.min(4))
         };
@@ -4613,6 +4620,7 @@ fn main() {
             return;
         }
         let _co = Com::init();
+        let _ = std::fs::create_dir_all(platform::desktop_dir());
         let class = wide("RustShellV1");
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
@@ -4638,6 +4646,9 @@ fn main() {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
         let bar = create(0, 0, h - BAR, w, BAR, true);
+        // En Windows se queda la que dejó el Explorador; aquí no hay otro que la ponga.
+        let mut work = r(0, 0, w, h - BAR).raw();
+        SystemParametersInfoW(SPI_SETWORKAREA, 0, (&mut work as *mut RECT).cast(), 2);
         if let Some(app) = APP.get() {
             let mut a = app.lock().unwrap();
             a.bar = bar as isize;

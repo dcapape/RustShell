@@ -243,6 +243,9 @@ pub fn slots(pins: &[Item], tasks: &[Task]) -> Vec<Slot> {
             let exe = t.icon.path.to_ascii_lowercase();
             let id = &t.icon.app;
             (!exe.is_empty() && p.target.to_ascii_lowercase() == exe)
+                || behind(&p.target).is_some_and(|program| {
+                    std::path::Path::new(&exe).file_name() == program.file_name()
+                })
                 || (!id.is_empty()
                     && (p.icon.app.eq_ignore_ascii_case(id)
                         || p.target

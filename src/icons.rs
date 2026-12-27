@@ -370,6 +370,40 @@ unsafe fn window_icon(h: HWND) -> Option<Pixels> {
     }
     None
 }
+/// El icono de los programas de mi-os que no llevan uno dentro.
+unsafe fn own_icon(path: &str) -> Option<Pixels> {
+    if let Some(program) = platform::behind(path) {
+        return binary_icon(&program.to_string_lossy(), 0);
+    }
+    let name = std::path::Path::new(path).file_name()?.to_str()?;
+    let (glyph, color) = match name.to_ascii_lowercase().as_str() {
+        "arke.exe" => ("\u{e8b7}", 0xd89b00),
+        "consola.exe" => ("\u{e756}", 0x2b2f38),
+        "regedit.exe" => ("\u{e7b8}", 0x0078d7),
+        _ => return None,
+    };
+    const SIDE: i32 = 128;
+    const CORNER: f32 = 24.0;
+    let area = R { x: 0, y: 0, w: dip(SIDE), h: dip(SIDE) };
+    let mut canvas = Surface::new(SIDE, SIDE)?;
+    canvas.fill(area, color);
+    canvas.glyph(area, glyph, dip(80), WHITE);
+    let mut bytes = canvas.bytes().to_vec();
+    // GDI no escribe la transparencia: se recortan aquí las esquinas.
+    for (i, pixel) in bytes.chunks_exact_mut(4).enumerate() {
+        let outside = |at: usize| {
+            let half = SIDE as f32 / 2.0;
+            ((at as f32 + 0.5 - half).abs() - (half - CORNER)).max(0.0)
+        };
+        let (x, y) = (i % SIDE as usize, i / SIDE as usize);
+        let cover = (CORNER + 0.5 - outside(x).hypot(outside(y))).clamp(0.0, 1.0);
+        for part in &mut pixel[..3] {
+            *part = (*part as f32 * cover) as u8;
+        }
+        pixel[3] = (255.0 * cover) as u8;
+    }
+    Some(Pixels { w: SIDE, h: SIDE, bytes })
+}
 pub fn read(src: &Source) -> Option<(Pixels, &'static str)> {
     unsafe {
         let path = &src.path;
@@ -387,6 +421,9 @@ pub fn read(src: &Source) -> Option<(Pixels, &'static str)> {
         if exe {
             if let Some(v) = binary_icon(path, 0) {
                 return Some((v, "EXE"));
+            }
+            if let Some(v) = own_icon(path) {
+                return Some((v, "mi-os"));
             }
         }
         if !path.is_empty() {

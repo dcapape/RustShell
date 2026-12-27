@@ -93,7 +93,7 @@ impl Calendar {
         c.fill(r(16, h - 43, w - 32, 1), 0xcdd3df);
         c.text(
             r(18, h - 39, w - 110, 32),
-            &format!("Bugün · {}", today.format("%d.%m.%Y")),
+            &format!("Bugün · {}", today.format("%d/%m/%Y")),
             13,
             500,
             SUB,

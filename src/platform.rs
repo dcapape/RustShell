@@ -25,26 +25,34 @@ pub fn system(file: &str) -> String {
         .into_owned()
 }
 pub fn arke() -> String {
-    let bundled = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(r"RustFiles\rustfiles.exe")));
-    bundled
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| local().join(r"Programs\RustFiles\rustfiles.exe"))
-        .to_string_lossy()
-        .into_owned()
+    // Donde lo pone el gestor de mi-os.
+    r"C:\Apps\arke\arke.exe".into()
 }
 pub fn use_arke() -> bool {
-    fs::read_to_string(local().join(r"RustShell\file-manager.txt"))
-        .is_ok_and(|v| v.trim() == "rustfiles")
+    Path::new(&arke()).is_file()
 }
 pub fn terminal() -> String {
-    let wt = local().join(r"Microsoft\WindowsApps\wt.exe");
-    if wt.is_file() {
-        wt.to_string_lossy().into_owned()
-    } else {
-        system("cmd.exe")
-    }
+    // En mi-os, sin argumentos abre el intérprete de comandos en una ventana.
+    system("consola.exe")
+}
+pub fn registry_editor() -> String {
+    windows().join("regedit.exe").to_string_lossy().into_owned()
+}
+pub fn rustyard() -> String {
+    // El lanzador, que abre la versión del gestor si la hay.
+    windows().join(r"Unix\rustyard.exe").to_string_lossy().into_owned()
+}
+/// El programa que mi-os trae detrás de un lanzador, que no tiene ni sus iconos ni sus
+/// ventanas.
+pub fn behind(target: &str) -> Option<PathBuf> {
+    let name = Path::new(target).file_name()?.to_str()?.to_ascii_lowercase();
+    let program = match name.as_str() {
+        "notepad.exe" => r"Notepad0\notepad0.exe",
+        "taskmgr.exe" => r"Taskman\taskman.exe",
+        "rustyard.exe" => r"Rustyard\rustyard.exe",
+        _ => return None,
+    };
+    Some(windows().join(program))
 }
 pub fn known(id: &windows_sys::core::GUID) -> String {
     unsafe {
@@ -80,6 +88,8 @@ pub struct Preferences {
     pub show_ext: bool,
     pub background: String,
     pub initialized: bool,
+    /// Si ya se le han anclado Rustyard y el editor del registro.
+    pub has_tools: bool,
 }
 impl Preferences {
     pub fn load() -> Self {
@@ -89,14 +99,11 @@ impl Preferences {
             .unwrap_or_default();
         if !prefs.initialized {
             prefs.initialized = true;
-            if use_arke() {
-                prefs.pins.push(("RustFiles".into(), arke()));
-            } else {
-                prefs
-                    .pins
-                    .push(("Dosya Gezgini".into(), system("explorer.exe")));
-            }
+            prefs.pins.push(("Dosya Gezgini".into(), arke()));
             prefs.pins.push(("Terminal".into(), terminal()));
+            prefs
+                .pins
+                .push(("Not Defteri".into(), system("notepad.exe")));
             let folder =
                 roaming().join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
             for de in fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -114,6 +121,18 @@ impl Preferences {
                     )
                 {
                     prefs.pins.push((title, p.to_string_lossy().to_string()))
+                }
+            }
+        }
+        // Aparte, para que salgan también a quien ya usaba el escritorio.
+        if !prefs.has_tools {
+            prefs.has_tools = true;
+            for (name, target) in [
+                ("Rustyard", rustyard()),
+                ("Editor del registro", registry_editor()),
+            ] {
+                if !prefs.pins.iter().any(|(_, pin)| pin.eq_ignore_ascii_case(&target)) {
+                    prefs.pins.push((name.into(), target));
                 }
             }
         }
@@ -374,9 +393,11 @@ pub fn wallpaper(w: i32, h: i32, custom: &str) -> Option<Pixels> {
     None
 }
 pub fn quick_items() -> Vec<Item> {
-    vec![
-        Item::new("RustFiles", arke()),
+    let mut items = vec![
+        Item::new("Dosya Gezgini", arke()),
         Item::new("Terminal", terminal()),
+        Item::new("Rustyard", rustyard()),
+        Item::new("Editor del registro", registry_editor()),
         Item::new("Ayarlar", "ms-settings:"),
         Item::new("Görev Yöneticisi", system("Taskmgr.exe")),
         Item::new("Not Defteri", system("notepad.exe")),
@@ -387,7 +408,44 @@ pub fn quick_items() -> Vec<Item> {
         Item::dir("Resimler", known(&FOLDERID_Pictures)),
         Item::dir("Müzik", known(&FOLDERID_Music)),
         Item::dir("Videolar", known(&FOLDERID_Videos)),
-    ]
+    ];
+    // Solo lo que hay.
+    items.retain(|it| it.target.starts_with("ms-settings:") || Path::new(&it.target).exists());
+    items
+}
+/// Los programas con ventanas que ha instalado el gestor de mi-os, que no les hace accesos
+/// directos: cada uno está en su carpeta de `C:\Apps`.
+fn installed_apps() -> Vec<Item> {
+    let has_windows = |path: &Path| {
+        use std::io::Read;
+        const WINDOWS: u16 = 2;
+        let mut data = Vec::new();
+        let file = fs::File::open(path).map(|file| file.take(4096));
+        if file.and_then(|mut file| file.read_to_end(&mut data)).is_err() {
+            return false;
+        }
+        let long = |at: usize| {
+            let bytes = data.get(at..at + 4)?;
+            Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        };
+        // La cabecera, y dentro de ella el subsistema.
+        let header = long(0x3C).map(|at| at as usize);
+        header.and_then(|at| long(at + 0x5C)).map(|v| v as u16) == Some(WINDOWS)
+    };
+    let mut apps = Vec::new();
+    for folder in fs::read_dir(r"C:\Apps").into_iter().flatten().flatten() {
+        if folder.file_name() == "bin" {
+            continue;
+        }
+        for file in fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+            let path = file.path();
+            let is_program = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+            if is_program && !path.ends_with(r"arke\arke.exe") && has_windows(&path) {
+                apps.push(Item::new(&label(&path, false), path.to_string_lossy()));
+            }
+        }
+    }
+    apps
 }
 unsafe fn get_name(item: &ws::IShellItem, kind: ws::SIGDN) -> String {
     let Ok(p) = item.GetDisplayName(kind) else {
@@ -474,6 +532,7 @@ pub fn app_catalog() -> Vec<Item> {
             }
         }
     }
+    apps.extend(installed_apps());
     apps.sort_by_key(|it| fold(&it.name));
     apps.dedup_by(|a, b| a.target == b.target);
     apps
@@ -507,7 +566,8 @@ pub fn results(query: &str, apps: &[Item], desktop: &[Item], quick: &[Item]) -> 
 }
 pub fn arke_folder(path: &str) -> bool {
     if !use_arke() {
-        return shell_open(&system("explorer.exe"), path, "");
+        message("Para ver carpetas hace falta un explorador. En una terminal: gestor instalar arke");
+        return true;
     }
     let mut cmd = Command::new(arke());
     if !path.is_empty() {
@@ -518,6 +578,10 @@ pub fn arke_folder(path: &str) -> bool {
 pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
     if path.trim().is_empty() {
         return false;
+    }
+    if path.starts_with("ms-settings:") {
+        message("mi-os todavía no tiene estos ajustes.");
+        return true;
     }
     let (p, a, v) = (wide(path), wide(args), wide(verb));
     unsafe {
@@ -538,7 +602,7 @@ pub fn launch(item: &Item) -> bool {
         return arke_folder(target);
     }
     if target.eq_ignore_ascii_case(&arke()) {
-        return Command::new(arke()).spawn().is_ok();
+        return arke_folder("");
     }
     if target.eq_ignore_ascii_case("explorer.exe")
         || target.eq_ignore_ascii_case(&windows().join("explorer.exe").to_string_lossy())

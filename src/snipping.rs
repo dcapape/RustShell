@@ -215,7 +215,7 @@ pub fn save_as(path: &Path) {
             wide("MP4 video\0*.mp4\0")
         } else {
             wide(if ui::english() {
-                "PNG image\0*.png\0"
+                "Imagen PNG\0*.png\0"
             } else {
                 "PNG görüntüsü\0*.png\0"
             })

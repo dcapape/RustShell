@@ -60,7 +60,8 @@ impl Weather {
             }
         }
         let today = Local::now().date_naive();
-        if !self.pending && Instant::now() >= self.next {
+        // Solo si se ha elegido una ciudad: si no, no se pregunta nada a internet.
+        if !self.pending && Instant::now() >= self.next && !Self::city().is_empty() {
             self.pending = true;
             let tx = self.tx.clone();
             let generation = self.generation;
@@ -110,7 +111,9 @@ impl Weather {
         } else {
             (
                 "Hava durumu".into(),
-                if self.pending {
+                if Self::city().is_empty() {
+                    "Elige una ciudad"
+                } else if self.pending {
                     "Yükleniyor…"
                 } else {
                     "Çevrimdışı"

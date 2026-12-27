@@ -194,7 +194,7 @@ impl Settings {
             c.text(
                 r(x + 22, 224, width - 90, 44),
                 if self.options.english {
-                    "Language · English"
+                    "Idioma · Español"
                 } else {
                     "Dil · Türkçe"
                 },
