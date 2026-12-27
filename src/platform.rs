@@ -46,9 +46,8 @@ pub fn rustyard() -> String {
         .into_owned()
 }
 pub fn task_manager() -> String {
-    // Otro lanzador como el de Rustyard.
     windows()
-        .join(r"Unix\taskman.exe")
+        .join(r"Taskman\taskman.exe")
         .to_string_lossy()
         .into_owned()
 }
@@ -66,6 +65,17 @@ pub fn behind(target: &str) -> Option<PathBuf> {
         _ => return None,
     };
     Some(windows().join(program))
+}
+/// Whether it is one of those launchers, and not a version that the user has installed.
+fn is_launcher(path: &str) -> bool {
+    ["System32", "Unix"].iter().any(|folder| {
+        let folder = windows().join(folder);
+        Path::new(path).parent().is_some_and(|parent| {
+            parent
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&folder.to_string_lossy())
+        })
+    })
 }
 pub fn known(id: &windows_sys::core::GUID) -> String {
     unsafe {
@@ -645,6 +655,11 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
         message("Bu ayarlar mi-os'ta henüz yok.");
         return true;
     }
+    // The launchers are for the terminal: from here they would open a console of their own.
+    let program = behind(path)
+        .filter(|program| is_launcher(path) && program.is_file())
+        .map(|program| program.to_string_lossy().into_owned());
+    let path = program.as_deref().unwrap_or(path);
     let (p, a, v) = (wide(path), wide(args), wide(verb));
     unsafe {
         (ShellExecuteW(
