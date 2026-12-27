@@ -90,13 +90,15 @@ mod tests {
     /// Every text with letters that only Turkish has must be translated.
     #[test]
     fn nothing_stays_in_turkish() {
-        const SOURCES: [&str; 11] = [
+        const SOURCES: [&str; 13] = [
             include_str!("calendar.rs"),
-            include_str!("desktop_menu.rs"),
             include_str!("main.rs"),
             include_str!("manager_view.rs"),
             include_str!("platform.rs"),
             include_str!("recording.rs"),
+            include_str!("rename.rs"),
+            include_str!("files.rs"),
+            include_str!("bar.rs"),
             include_str!("settings_view.rs"),
             include_str!("snipping.rs"),
             include_str!("switcher.rs"),

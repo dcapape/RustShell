@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Options {
     pub mac_bar: bool,
+    pub bar: bar::Choices,
     pub grouped: bool,
     pub active_monitor: bool,
     pub minimal: bool,
@@ -15,6 +16,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             mac_bar: false,
+            bar: bar::Choices::default(),
             grouped: false,
             active_monitor: false,
             minimal: false,

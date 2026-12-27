@@ -64,23 +64,6 @@ fn corner_coverage(x: i32, y: i32, w: i32, h: i32, radius: f32) -> u32 {
     }
     coverage
 }
-// An opaque window with antialiased corners.
-pub fn rounded(hwnd: HWND, c: &mut Surface, radius: i32) {
-    let (w, h) = (c.w, c.h);
-    let radius = radius as f32 * scale();
-    let data = c.bytes();
-    for y in 0..h {
-        for x in 0..w {
-            let i = ((y * w + x) * 4) as usize;
-            let coverage = corner_coverage(x, y, w, h, radius);
-            for part in &mut data[i..i + 3] {
-                *part = (*part as u32 * coverage / 16) as u8;
-            }
-            data[i + 3] = (255 * coverage / 16) as u8;
-        }
-    }
-    show(hwnd, c);
-}
 // The pixels must be premultiplied.
 fn show(hwnd: HWND, c: &Surface) {
     let size = SIZE { cx: c.w, cy: c.h };

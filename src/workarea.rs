@@ -37,7 +37,7 @@ pub fn restore(fit: &mut Option<Fit>) {
         }
     }
 }
-pub fn update(fit: &mut Option<Fit>, bar: HWND, video: bool) {
+pub fn update(fit: &mut Option<Fit>, choices: bar::Choices, video: bool) {
     unsafe {
         let fg = GetForegroundWindow();
         if let Some(f) = fit.as_ref() {
@@ -56,27 +56,28 @@ pub fn update(fit: &mut Option<Fit>, bar: HWND, video: bool) {
             }
         }
         if video
-            || bar.is_null()
+            || choices.hide
             || fg.is_null()
             || !tasks::fullscreen()
             || switcher::GAME_BLOCK.load(Ordering::Acquire)
         {
             return;
         }
-        let mut bar_rect: RECT = zeroed();
         let mut original: RECT = zeroed();
-        if GetWindowRect(bar, &mut bar_rect) == 0 || GetWindowRect(fg, &mut original) == 0 {
+        if GetWindowRect(fg, &mut original) == 0 {
             return;
         }
-        if original.bottom <= bar_rect.top
-            || original.left >= bar_rect.right
-            || original.right <= bar_rect.left
-            || original.top >= bar_rect.top
-        {
+        let (w, h) = screen();
+        let area = choices.usable(w, h).raw();
+        let fitted = RECT {
+            left: original.left.max(area.left),
+            top: original.top.max(area.top),
+            right: original.right.min(area.right),
+            bottom: original.bottom.min(area.bottom),
+        };
+        if close(original, fitted) || fitted.right - fitted.left < px(100) {
             return;
         }
-        let mut fitted = original;
-        fitted.bottom = bar_rect.top;
         if fitted.bottom - fitted.top < px(100) {
             return;
         }

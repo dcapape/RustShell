@@ -169,6 +169,16 @@ impl Preferences {
         }
         prefs
     }
+    /// Side of the desktop icons.
+    pub fn icon_size(&self) -> i32 {
+        if self.large_desktop_icons {
+            58
+        } else if self.small {
+            32
+        } else {
+            40
+        }
+    }
     pub fn save(&self) {
         let p = settings_file();
         let _ = fs::create_dir_all(p.parent().unwrap());
@@ -229,6 +239,10 @@ fn label(p: &Path, show_ext: bool) -> String {
         .to_string_lossy()
         .into_owned()
 }
+/// The name of a desktop icon with the extensions as they are now.
+pub fn shown_name(p: &Path) -> String {
+    label(p, Preferences::load().show_ext)
+}
 pub fn fold(s: &str) -> String {
     s.to_lowercase()
         .replace(['ı', 'İ'], "i")
@@ -265,8 +279,9 @@ pub fn read_desktop(show_ext: bool) -> Vec<Item> {
 }
 pub fn desktop_pos(items: &[Item], prefs: &Preferences, w: i32, h: i32) -> Vec<R> {
     let (cw, ch) = cell(prefs);
-    let rows = ((h - BAR - 8) / ch).max(1);
-    let cols = ((w - 8) / cw).max(1);
+    let area = usable(w, h);
+    let rows = ((area.h - 8) / ch).max(1);
+    let cols = ((area.w - 8) / cw).max(1);
     let slots = rows * cols;
     let mut occupied = HashSet::new();
     let mut placed = vec![None; items.len()];
@@ -292,7 +307,8 @@ pub fn desktop_pos(items: &[Item], prefs: &Preferences, w: i32, h: i32) -> Vec<R
             if slot >= slots {
                 return r(-cw, -ch, cw, ch);
             }
-            r(6 + slot / rows * cw, 5 + slot % rows * ch, cw - 2, ch - 2)
+            let (x, y) = (area.x + slot / rows * cw, area.y + slot % rows * ch);
+            r(x + 6, y + 5, cw - 2, ch - 2)
         })
         .collect()
 }
@@ -306,8 +322,9 @@ pub fn move_desktop(
     h: i32,
 ) {
     let (cw, ch) = cell(prefs);
-    let cols = ((w - 8) / cw).max(1);
-    let rows = ((h - BAR - 8) / ch).max(1);
+    let area = usable(w, h);
+    let cols = ((area.w - 8) / cw).max(1);
+    let rows = ((area.h - 8) / ch).max(1);
     let positions = desktop_pos(items, prefs, w, h);
     let mut used = std::collections::HashSet::new();
     let mut moving = Vec::new();
@@ -316,8 +333,8 @@ pub fn move_desktop(
             continue;
         }
         let pos = (
-            ((b.x - 6) / cw).clamp(0, cols - 1),
-            ((b.y - 5) / ch).clamp(0, rows - 1),
+            ((b.x - area.x - 6) / cw).clamp(0, cols - 1),
+            ((b.y - area.y - 5) / ch).clamp(0, rows - 1),
         );
         if selected.contains(&i) {
             moving.push((i, pos));

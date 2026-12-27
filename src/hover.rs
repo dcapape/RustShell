@@ -37,7 +37,7 @@ impl App {
         let (x, y, w) = (dip(pt.x), dip(pt.y), dip(client.right));
         let id = window as isize;
         let parts = if id == self.bar && !self.settings.options.mac_bar {
-            self.bar_parts(w)
+            self.bar_layout().parts.into_iter().map(|p| p.1).collect()
         } else if id == self.desk && !self.prefs.hide_desktop_icons {
             desktop_pos(&self.desktop, &self.prefs, w, dip(client.bottom))
         } else if id == self.menu {
@@ -49,20 +49,6 @@ impl App {
         };
         let part = parts.into_iter().find(|b| b.has(x, y))?;
         Some((id, part))
-    }
-    /// Start, search, the tray, the clock and the windows.
-    fn bar_parts(&self, w: i32) -> Vec<R> {
-        let start = self.start(w);
-        let slot = |i: usize| r(start + self.slot_offset() + i as i32 * 44, 4, 42, 42);
-        let mut parts = vec![
-            start_part(start),
-            search_part(start),
-            network_part(w),
-            volume_part(w),
-            clock_part(w),
-        ];
-        parts.extend((0..self.slots().len()).map(slot));
-        parts
     }
     fn menu_parts(&self, w: i32) -> Vec<R> {
         let mut parts = vec![r(w - 52, 16, 34, 34), r(w - 96, 594, 76, 36)];
@@ -85,21 +71,6 @@ impl App {
             (0..found.len().min(6)).map(|i| found_part(i, w)).collect()
         }
     }
-}
-pub fn start_part(start: i32) -> R {
-    r(start - 1, 4, 42, 42)
-}
-pub fn search_part(start: i32) -> R {
-    r(start + 44, 8, 178, 32)
-}
-pub fn network_part(w: i32) -> R {
-    r(w - 180, 6, 60, 38)
-}
-pub fn volume_part(w: i32) -> R {
-    r(w - 120, 6, 30, 38)
-}
-pub fn clock_part(w: i32) -> R {
-    r(w - 90, 4, 82, 41)
 }
 pub fn pin_part(i: usize) -> R {
     r(

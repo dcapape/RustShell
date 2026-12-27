@@ -22,11 +22,12 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 mod audio;
+mod bar;
 mod calendar;
-mod desktop_menu;
 mod effects;
 mod en;
 mod es;
+mod files;
 mod glass;
 mod graphics;
 mod hover;
@@ -38,6 +39,7 @@ mod network;
 mod platform;
 mod processes;
 mod recording;
+mod rename;
 mod settings_view;
 mod snipping;
 mod switcher;
@@ -48,6 +50,7 @@ mod ui;
 mod weather;
 mod widget;
 mod workarea;
+use bar::Part;
 use graphics::*;
 use platform::*;
 const BAR: i32 = 48;
@@ -56,29 +59,26 @@ static LAST_MOUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 static VOLUME_DRAG: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-2);
 static APP: OnceLock<Mutex<App>> = OnceLock::new();
 static MAC_BAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static ORIGINAL_WORKAREA: OnceLock<Mutex<RECT>> = OnceLock::new();
-static DOCK_AREA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-fn set_dock_workarea(mac: bool) {
+/// What the taskbar leaves for the windows and the icons, in a screen of 96 dpi.
+static USABLE: Mutex<Option<R>> = Mutex::new(None);
+static ORIGINAL_WORKAREA: OnceLock<RECT> = OnceLock::new();
+unsafe fn give_workarea(mut area: RECT) {
+    SystemParametersInfoW(SPI_SETWORKAREA, 0, (&mut area as *mut RECT).cast(), 2);
+}
+fn set_workarea(area: R) {
     unsafe {
-        if DOCK_AREA.swap(mac, Ordering::Relaxed) == mac {
-            return;
-        }
-        let original = ORIGINAL_WORKAREA.get_or_init(|| {
+        ORIGINAL_WORKAREA.get_or_init(|| {
             let mut rect: RECT = zeroed();
             SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut rect as *mut RECT).cast(), 0);
-            Mutex::new(rect)
+            rect
         });
-        let mut rect = *original.lock().unwrap();
-        if mac {
-            let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-            let mut info: MONITORINFO = zeroed();
-            info.cbSize = size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(monitor, &mut info) != 0 {
-                rect = info.rcMonitor;
-            }
+        if USABLE.lock().unwrap().replace(area) != Some(area) {
+            give_workarea(area.raw());
         }
-        SystemParametersInfoW(SPI_SETWORKAREA, 0, (&mut rect as *mut RECT).cast(), 2);
     }
+}
+fn usable(w: i32, h: i32) -> R {
+    USABLE.lock().unwrap().unwrap_or(r(0, 0, w, h - BAR))
 }
 fn dock_step(progress: f32, target: f32) -> f32 {
     if target > progress {
@@ -137,7 +137,6 @@ struct App {
     weather: weather::Weather,
     widget: widget::Widget,
     effects: effects::Effects,
-    desktop_menu: desktop_menu::DesktopMenu,
     weather_panel: isize,
     weather_city_edit: String,
     calendar: calendar::Calendar,
@@ -176,6 +175,7 @@ struct App {
     bar: isize,
     bar_hidden: bool,
     bar_shape: (bool, i32, i32),
+    bar_place: Option<(bar::Choices, (i32, i32))>,
     dock_progress: f32,
     dock_activity: Instant,
     dock_dirty: bool,
@@ -238,7 +238,6 @@ impl App {
             weather: weather::Weather::new(),
             widget: widget::Widget::load(),
             effects: effects::Effects::load(),
-            desktop_menu: Default::default(),
             weather_panel: 0,
             weather_city_edit: String::new(),
             calendar: calendar::Calendar::new(),
@@ -277,6 +276,7 @@ impl App {
             bar: 0,
             bar_hidden: false,
             bar_shape: (false, 0, 0),
+            bar_place: None,
             dock_progress: 1.0,
             dock_activity: Instant::now(),
             dock_dirty: true,
@@ -306,11 +306,9 @@ impl App {
             desktop_drag_frame: false,
         }
     }
+    /// Those of the dock. The ones of the other taskbar are in its layout.
     fn slots(&self) -> Vec<tasks::Slot> {
         let slots = tasks::slots(&self.pins, &self.tasks);
-        if !self.settings.options.mac_bar {
-            return slots;
-        }
         let mut seen = std::collections::HashSet::new();
         let mut slots: Vec<_> = slots
             .into_iter()
@@ -359,27 +357,16 @@ impl App {
         if self.settings.options.mac_bar {
             76
         } else {
-            BAR
+            self.choices().thickness()
         }
     }
     fn slot_offset(&self) -> i32 {
-        if self.settings.options.mac_bar {
-            88
-        } else {
-            230
-        }
+        88
     }
+    /// Where the dock starts.
     fn start(&self, w: i32) -> i32 {
         let n = self.slots().len() as i32;
-        ((w - (self.slot_offset() - 6
-            + n * 44
-            + if self.settings.options.mac_bar { 54 } else { 0 }))
-            / 2)
-        .max(if self.settings.options.mac_bar {
-            18
-        } else {
-            145
-        })
+        ((w - (self.slot_offset() - 6 + n * 44 + 54)) / 2).max(18)
     }
     fn update_bar_shape(&mut self) {
         if self.bar == 0 {
@@ -387,10 +374,16 @@ impl App {
         }
         let (w, sh) = screen();
         let mac = self.settings.options.mac_bar;
+        MAC_BAR.store(mac, Ordering::Relaxed);
+        if !mac {
+            self.bar_shape = (false, 0, 0);
+            self.place_bar();
+            return;
+        }
+        self.bar_place = None;
+        set_workarea(r(0, 0, w, sh));
         let start = self.start(w);
         let end = start + self.slot_offset() + self.slots().len() as i32 * 44;
-        MAC_BAR.store(mac, Ordering::Relaxed);
-        set_dock_workarea(mac);
         let shape = (mac, start, end);
         if self.bar_shape == shape {
             return;
@@ -399,52 +392,32 @@ impl App {
         unsafe {
             let win = self.bar as HWND;
             let height = self.bar_height();
-            let (left, width) = if mac {
-                (start - 12, end - start + 66)
-            } else {
-                (0, w)
-            };
+            let (left, width) = (start - 12, end - start + 66);
+            SetWindowRgn(win, null_mut(), 1);
+            let ex = GetWindowLongPtrW(win, GWL_EXSTYLE);
+            SetWindowLongPtrW(win, GWL_EXSTYLE, ex | WS_EX_LAYERED as isize);
             SetWindowPos(
                 win,
                 HWND_TOPMOST,
                 px(left),
-                px(sh - height),
+                px(sh - 2),
                 px(width),
                 px(height),
                 SWP_NOACTIVATE,
             );
-            let ex = GetWindowLongPtrW(win, GWL_EXSTYLE);
-            SetWindowRgn(win, null_mut(), 1);
-            SetWindowLongPtrW(
-                win,
-                GWL_EXSTYLE,
-                if mac {
-                    ex | WS_EX_LAYERED as isize
-                } else {
-                    ex & !(WS_EX_LAYERED as isize)
-                },
-            );
-            self.dock_progress = if mac { 0.0 } else { 1.0 };
+            self.dock_progress = 0.0;
             self.dock_activity = Instant::now() - Duration::from_secs(2);
             self.dock_dirty = true;
             self.dock_hover = None;
-            if mac {
-                SetWindowPos(
-                    win,
-                    null_mut(),
-                    px(left),
-                    px(sh - 2),
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
             InvalidateRect(win, null(), 0);
-            let _ = sh;
         }
     }
     fn animate_dock(&mut self) {
-        if !self.settings.options.mac_bar || self.bar == 0 || self.bar_hidden {
+        if !self.settings.options.mac_bar {
+            self.slide_bar();
+            return;
+        }
+        if self.bar == 0 || self.bar_hidden {
             return;
         }
         unsafe {
@@ -513,7 +486,6 @@ impl App {
         match kind {
             1 => self.paint_desktop(&mut c, w, h),
             15 => self.widget.draw(&mut c, &self.weather, w, h),
-            16 => desktop_menu::draw(&mut c, self),
             17 => {
                 c.round(r(0, 0, w, h), 20, 0xc5d2e3);
                 c.round(r(1, 1, w - 2, h - 2), 19, 0xf3f6fb);
@@ -849,112 +821,8 @@ impl App {
     fn paint_bar(&mut self, c: &mut Surface, w: i32, h: i32) {
         if self.settings.options.mac_bar {
             self.paint_mac_bar(c, w, h);
-            return;
-        }
-        let mac = self.settings.options.mac_bar;
-        if mac {
-            let (_, sh) = screen();
-            if let Some(ref wall) = self.wallpaper {
-                c.sample_background(wall, r(0, sh - BAR, w, BAR));
-            } else {
-                c.fill(r(0, 0, w, h), 0x34425b);
-            }
-            let start = self.start(w);
-            let end = start + self.slot_offset() + self.slots().len() as i32 * 44;
-            c.blend_round(r(start - 10, 2, end - start + 18, h - 2), 15, 0x343745, 83);
-            c.blend_round(r(4, 2, 136, h - 2), 14, 0x343745, 83);
-            c.blend_round(r(w - 152, 2, 149, h - 2), 14, 0x343745, 83);
         } else {
-            c.fill(r(0, 0, w, h), 0xe9ecf5);
-            c.fill(r(0, 0, w, 1), 0xc8cdd7);
-        }
-        let bar_ink = if mac { WHITE } else { INK };
-        let bar_sub = if mac { 0xe0e3eb } else { SUB };
-        let (temperature, description, icon) = self.weather.label();
-        c.glyph(r(11, 5, 34, 38), icon, 27, 0xf4a32d);
-        c.text(r(47, 5, 94, 20), &temperature, 12, 600, bar_ink);
-        c.text(r(47, 24, 94, 17), &description, 11, 400, bar_sub);
-        let start = self.start(w);
-        for part in [
-            hover::start_part(start),
-            hover::network_part(w),
-            hover::volume_part(w),
-            hover::clock_part(w),
-        ] {
-            if self.is_hot(self.bar, part) {
-                c.round(part, 10, hover::BAR);
-            }
-        }
-        c.window_logo(r(start, 5, 40, 40));
-        if mac {
-            c.glyph(r(start + 45, 5, 37, 38), "", 20, WHITE);
-            c.fill(r(start + 84, 12, 1, 24), 0x858895);
-        } else {
-            let part = hover::search_part(start);
-            c.round(part, 17, self.shade(self.bar, part, WHITE));
-            c.glyph(r(start + 52, 11, 22, 27), "", 18, SUB);
-            c.text(r(start + 77, 11, 130, 26), "Ara", 13, 400, INK);
-        }
-        let slots = self.slots();
-        for (i, slot) in slots.iter().enumerate() {
-            let b = r(start + self.slot_offset() + i as i32 * 44, 4, 42, 42);
-            let active = slot.hwnd.is_some_and(|v| v == tasks::foreground());
-            match (active, self.is_hot(self.bar, b)) {
-                (true, true) => c.round(b, 18, hover::ACTIVE),
-                (true, false) => c.round(b, 18, 0xd6dbe8),
-                (false, true) => c.round(b, 18, hover::BAR),
-                (false, false) => (),
-            }
-            self.cache.draw(c, b, 26, &slot.item.icon, &slot.item.name);
-            if slot.hwnd.is_some() {
-                c.round(
-                    r(b.x + 16, 43, 10, 3),
-                    2,
-                    if active { BLUE } else { 0x8998af },
-                );
-            }
-            if let Some(hwnd) = slot.hwnd {
-                let pid = tasks::pid(hwnd as HWND);
-                if let Some(session) = self.sessions.iter().find(|v| v.pid == pid) {
-                    c.round(r(b.x + 27, 22, 17, 18), 8, 0xe9ecf5);
-                    c.glyph(
-                        r(b.x + 27, 22, 17, 18),
-                        if session.muted {
-                            "\u{e74f}"
-                        } else {
-                            "\u{e767}"
-                        },
-                        12,
-                        BLUE,
-                    );
-                }
-            }
-        }
-        c.glyph(r(w - 147, 7, 28, 36), "\u{e70d}", 15, INK);
-        c.glyph(
-            r(w - 178, 7, 28, 36),
-            network::glyph(),
-            17,
-            if network::online() { bar_ink } else { SUB },
-        );
-        c.glyph(r(w - 120, 7, 30, 36), self.sound.glyph(), 18, bar_ink);
-        let now = chrono::Local::now();
-        c.text(
-            r(w - 86, 4, 79, 21),
-            &now.format("%H:%M").to_string(),
-            12,
-            400,
-            bar_ink,
-        );
-        c.text(
-            r(w - 86, 24, 79, 19),
-            &now.format("%d/%m/%Y").to_string(),
-            11,
-            400,
-            bar_ink,
-        );
-        if !mac {
-            c.fill(r(w - 7, 5, 1, h - 10), 0xb4bac8);
+            self.paint_windows_bar(c, w, h);
         }
     }
     fn paint_desktop(&mut self, c: &mut Surface, w: i32, h: i32) {
@@ -968,13 +836,7 @@ impl App {
         } else {
             desktop_pos(&self.desktop, &self.prefs, w, h)
         };
-        let size = if self.prefs.large_desktop_icons {
-            58
-        } else if self.prefs.small {
-            32
-        } else {
-            40
-        };
+        let size = self.prefs.icon_size();
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         (w, h, px(w), px(h), size, self.prefs.hide_desktop_icons).hash(&mut hash);
         self.wallpaper
@@ -1418,7 +1280,8 @@ impl App {
             && tasks::fullscreen()
             && media::foreground_video(&self.media);
         if !self.settings.options.mac_bar {
-            workarea::update(&mut self.fullscreen_fit, self.bar as HWND, video_fullscreen);
+            let choices = self.choices();
+            workarea::update(&mut self.fullscreen_fit, choices, video_fullscreen);
         } else {
             workarea::restore(&mut self.fullscreen_fit);
         }
@@ -1709,7 +1572,7 @@ unsafe fn clear_preview(a: &mut App) {
 }
 unsafe fn show_preview(a: &mut App, task: isize, center: i32) {
     clear_preview(a);
-    let (sw, sh) = screen();
+    let (sw, _) = screen();
     let source = a
         .tasks
         .iter()
@@ -1733,8 +1596,8 @@ unsafe fn show_preview(a: &mut App, task: isize, center: i32) {
     a.preview_cell = 196.min((sw - 24) / (group.len() as i32)).max(100);
     let width = 16 + group.len() as i32 * a.preview_cell;
     let height = 158;
-    let x = (center - width / 2).clamp(0, (sw - width).max(0));
-    let win = create(10, x, sh - a.bar_height() - height - 8, width, height, true);
+    let (x, y) = a.beside_bar(width, height, center);
+    let win = create(10, x, y, width, height, true);
     if win.is_null() {
         return;
     }
@@ -1778,22 +1641,27 @@ unsafe fn hover_preview(a: &mut App) {
     if a.preview != 0 {
         let mut p: RECT = zeroed();
         GetWindowRect(a.preview as HWND, &mut p);
-        if pt.x >= p.left && pt.x < p.right && pt.y >= p.top && pt.y <= p.bottom + px(12) {
+        // Also on the way to it.
+        let near = px(12);
+        if pt.x >= p.left - near
+            && pt.x < p.right + near
+            && pt.y >= p.top - near
+            && pt.y < p.bottom + near
+            && (pt.x < bar.left || pt.x >= bar.right || pt.y < bar.top || pt.y >= bar.bottom)
+        {
             return;
         }
     }
     let mut target = 0;
     let mut center = 0;
-    if pt.y >= bar.top && pt.y < bar.bottom {
-        let (_, start, _) = a.bar_shape;
-        let dx = dip(pt.x - bar.left) - start - a.slot_offset();
-        if dx >= 0 {
-            let index = (dx / 44) as usize;
-            if let Some(slot) = a.slots().get(index) {
-                if let Some(id) = slot.hwnd {
-                    target = id;
-                    center = start + a.slot_offset() + index as i32 * 44 + 21;
-                }
+    if pt.x >= bar.left && pt.x < bar.right && pt.y >= bar.top && pt.y < bar.bottom {
+        let layout = a.bar_layout();
+        if let Some((part @ Part::Slot(i), _)) =
+            layout.part(dip(pt.x - bar.left), dip(pt.y - bar.top))
+        {
+            if let Some(id) = layout.slots[i].hwnd {
+                target = id;
+                center = a.bar_middle(part);
             }
         }
     }
@@ -1839,31 +1707,6 @@ unsafe fn save_weather_settings(a: &mut App, h: HWND) {
         }
     }
 }
-unsafe fn show_desktop_menu(a: &mut App, x: i32, y: i32) {
-    if a.desktop_menu.hwnd != 0 {
-        DestroyWindow(a.desktop_menu.hwnd as HWND);
-        a.desktop_menu.hwnd = 0;
-    }
-    let (sw, sh) = screen();
-    let left = x.clamp(0, (sw - desktop_menu::WIDTH).max(0));
-    let top = y.clamp(0, (sh - desktop_menu::HEIGHT - a.bar_height()).max(0));
-    a.desktop_menu.x = x;
-    a.desktop_menu.y = y;
-    a.desktop_menu.slider = 0;
-    a.desktop_menu.hover = -1;
-    let menu = create(
-        16,
-        left,
-        top,
-        desktop_menu::WIDTH,
-        desktop_menu::HEIGHT,
-        true,
-    );
-    a.desktop_menu.hwnd = menu as isize;
-    SetForegroundWindow(menu);
-    // Creation can synchronously validate the first paint while App is locked.
-    InvalidateRect(menu, null(), 0);
-}
 unsafe fn show_desktop_widget(a: &mut App, mode: u8) {
     if a.widget.hwnd != 0 {
         DestroyWindow(a.widget.hwnd as HWND);
@@ -1881,7 +1724,56 @@ unsafe fn show_desktop_widget(a: &mut App, mode: u8) {
     }
     a.widget.save();
 }
-unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
+/// Gives it the keyboard, but keeps it behind every window.
+unsafe fn activate_desktop(h: HWND) {
+    SetForegroundWindow(h);
+    SetWindowPos(
+        h,
+        HWND_BOTTOM,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+    );
+}
+unsafe fn rename_icon(a: &App, h: HWND, i: usize) {
+    let (sw, sh) = screen();
+    let spots = desktop_pos(&a.desktop, &a.prefs, sw, sh);
+    if let (Some(item), Some(b)) = (a.desktop.get(i), spots.get(i)) {
+        let top = b.y + a.prefs.icon_size() + 18;
+        rename::start(h, item, r(b.x, top, b.w, 22));
+    }
+}
+/// Reads the desktop again, with the same icons selected.
+fn reload_desktop(a: &mut App) {
+    let selected = selected_paths(a);
+    a.desktop = read_desktop(a.prefs.show_ext);
+    let sort = a.prefs.desktop_sort;
+    sort_desktop(&mut a.desktop, sort);
+    a.selected = (0..a.desktop.len())
+        .filter(|i| selected.contains(&a.desktop[*i].target))
+        .collect();
+    a.selection = a.selected.first().copied();
+}
+fn selected_paths(a: &App) -> Vec<String> {
+    a.selected
+        .iter()
+        .filter_map(|i| a.desktop.get(*i))
+        .map(|item| item.target.clone())
+        .collect()
+}
+unsafe fn delete_selected(a: &mut App) {
+    let items: Vec<_> = a
+        .selected
+        .iter()
+        .filter_map(|i| a.desktop.get(*i).cloned())
+        .collect();
+    recycle(&items);
+    reload_desktop(a);
+}
+/// Selects the icon at that point, or none.
+unsafe fn pick_for_menu(a: &mut App, x: i32, y: i32) -> Option<usize> {
     let (sw, sh) = screen();
     let hit = if a.prefs.hide_desktop_icons {
         None
@@ -1899,6 +1791,12 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
         a.selected.clear();
         a.selection = None;
     }
+    hit
+}
+/// The menu of an icon, or of the desktop itself.
+unsafe fn desktop_context(a: &mut App, h: HWND, hit: Option<usize>) {
+    const SPEEDS: [(&str, u8); 3] = [("Yavaş", 15), ("Normal", 40), ("Hızlı", 75)];
+    const DENSITIES: [(&str, u8); 3] = [("Az", 10), ("Normal", 25), ("Çok", 60)];
     let menu = CreatePopupMenu();
     let view = CreatePopupMenu();
     let sort = CreatePopupMenu();
@@ -1947,6 +1845,8 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
             ui::wide("Sıralama ölçütü").as_ptr(),
         );
         AppendMenuW(menu, MF_STRING, 2, ui::wide("Yenile").as_ptr());
+        let state = if files::can_paste() { 0 } else { MF_GRAYED };
+        AppendMenuW(menu, MF_STRING | state, 25, ui::wide("Yapıştır").as_ptr());
         if a.undo_desktop.is_some() {
             AppendMenuW(menu, MF_STRING, 7, ui::wide("Taşımayı geri al").as_ptr());
         }
@@ -1992,30 +1892,66 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
                 ui::wide(label).as_ptr(),
             );
         }
+        AppendMenuW(effects, MF_SEPARATOR, 0, null());
+        for (first, title, values, now) in [
+            (60, "Hız", SPEEDS, a.effects.speed),
+            (70, "Yoğunluk", DENSITIES, a.effects.density),
+        ] {
+            let choices = CreatePopupMenu();
+            for (i, (label, value)) in values.into_iter().enumerate() {
+                AppendMenuW(
+                    choices,
+                    MF_STRING | if value == now { MF_CHECKED } else { 0 },
+                    first + i,
+                    ui::wide(label).as_ptr(),
+                );
+            }
+            AppendMenuW(
+                effects,
+                MF_POPUP,
+                choices as usize,
+                ui::wide(title).as_ptr(),
+            );
+        }
         AppendMenuW(
             menu,
             MF_POPUP,
             effects as usize,
             ui::wide("Masaüstü hava efektleri").as_ptr(),
         );
+        AppendMenuW(menu, MF_STRING, 15, ui::wide("Hava ayarları").as_ptr());
     } else {
         DestroyMenu(view);
         DestroyMenu(sort);
         DestroyMenu(new);
         AppendMenuW(menu, MF_STRING, 1, ui::wide("Aç").as_ptr());
-        AppendMenuW(menu, MF_STRING, 5, ui::wide("Yolları kopyala").as_ptr());
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            6,
-            ui::wide("Geri dönüşüm kutusuna taşı").as_ptr(),
-        );
+        let is_folder = hit.is_some_and(|i| a.desktop[i].folder);
+        if is_folder && a.selected.len() == 1 {
+            AppendMenuW(menu, MF_STRING, 10, ui::wide("Terminalde aç").as_ptr());
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, 17, ui::wide("Kes").as_ptr());
+        AppendMenuW(menu, MF_STRING, 18, ui::wide("Kopyala").as_ptr());
+        if is_folder && a.selected.len() == 1 && files::can_paste() {
+            AppendMenuW(menu, MF_STRING, 25, ui::wide("Yapıştır").as_ptr());
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, 19, ui::wide("Sıkıştır").as_ptr());
+        AppendMenuW(menu, MF_STRING, 20, ui::wide("Kısayol oluştur").as_ptr());
+        AppendMenuW(menu, MF_STRING, 6, ui::wide("Sil").as_ptr());
+        if a.selected.len() == 1 {
+            AppendMenuW(menu, MF_STRING, 16, ui::wide("Yeniden adlandır").as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            AppendMenuW(menu, MF_STRING, 24, ui::wide("Özellikler").as_ptr());
+        }
     }
-    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    AppendMenuW(menu, MF_STRING, 4, ui::wide("Tümünü seç").as_ptr());
+    if hit.is_none() {
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, 4, ui::wide("Tümünü seç").as_ptr());
+    }
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
-    SetForegroundWindow(h);
+    activate_desktop(h);
     let cmd = TrackPopupMenu(
         menu,
         TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -2028,7 +1964,7 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
     DestroyMenu(menu);
     match cmd {
         1 => {
-            if let Some(&i) = a.selected.first() {
+            for &i in &a.selected {
                 launch_item(a.desktop[i].clone());
             }
         }
@@ -2042,25 +1978,36 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
         4 => {
             a.selected = (0..a.desktop.len()).collect();
         }
-        5 => {
-            let paths = a
-                .selected
-                .iter()
-                .filter_map(|i| a.desktop.get(*i))
-                .map(|v| v.target.clone())
-                .collect::<Vec<_>>()
-                .join("\r\n");
-            copy_text(h, &paths);
+        6 => delete_selected(a),
+        17 | 18 => files::copy(h, &selected_paths(a), cmd == 17),
+        19 => {
+            // The one under the pointer gives its name.
+            let mut paths = selected_paths(a);
+            if let Some(at) = hit.and_then(|i| paths.iter().position(|p| *p == a.desktop[i].target))
+            {
+                paths.swap(0, at);
+            }
+            files::compress(paths);
         }
-        6 => {
-            let items: Vec<_> = a
-                .selected
-                .iter()
-                .filter_map(|i| a.desktop.get(*i).cloned())
-                .collect();
-            recycle(&items);
-            a.desktop = read_desktop(a.prefs.show_ext);
-            a.selected.clear();
+        20 => {
+            for path in selected_paths(a) {
+                if let Err(e) = files::shortcut(&path) {
+                    message(&e);
+                }
+            }
+            reload_desktop(a);
+        }
+        24 => {
+            if let Some(i) = hit {
+                files::properties(h, &a.desktop[i].target);
+            }
+        }
+        25 => {
+            let folder = match hit {
+                Some(i) => a.desktop[i].target.clone(),
+                None => desktop_dir(),
+            };
+            files::paste(h, &folder);
         }
         7 => {
             if let Some(old) = a.undo_desktop.take() {
@@ -2071,13 +2018,33 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
         8 => {
             shell_open("ms-settings:personalization-background", "", "");
         }
-        9 => {
+        9 | 10 => {
+            let folder = match hit {
+                Some(i) => a.desktop[i].target.clone(),
+                None => desktop_dir(),
+            };
             let mut command = std::process::Command::new(terminal());
-            command.current_dir(desktop_dir());
+            command.current_dir(&folder);
             if terminal().to_ascii_lowercase().ends_with("wt.exe") {
-                command.arg("-d").arg(desktop_dir());
+                command.arg("-d").arg(&folder);
             }
-            let _ = command.spawn();
+            if let Err(e) = command.spawn() {
+                message(&e.to_string());
+            }
+        }
+        15 => show_weather_settings(a),
+        16 => {
+            if let Some(i) = hit {
+                rename_icon(a, h, i);
+            }
+        }
+        60..=62 => {
+            a.effects.adjust(Some(SPEEDS[cmd as usize - 60].1), None);
+            a.effects.save();
+        }
+        70..=72 => {
+            a.effects.adjust(None, Some(DENSITIES[cmd as usize - 70].1));
+            a.effects.save();
         }
         50..=54 => {
             a.effects.set((cmd - 50) as u8);
@@ -2140,7 +2107,7 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
                     }
                 }
             }
-            a.desktop = read_desktop(a.prefs.show_ext);
+            reload_desktop(a);
         }
         _ => (),
     }
@@ -2363,7 +2330,9 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                         a.notice_path = Some(path);
                         a.notice_thumb = thumb;
                         a.notice_time = Instant::now();
-                        a.notice = create(8, w - 386, h - BAR - 106, 370, 90, true) as isize;
+                        let u = usable(w, h);
+                        let (x, y) = (u.x + u.w - 386, u.y + u.h - 106);
+                        a.notice = create(8, x, y, 370, 90, true) as isize;
                     }
                 }
             }
@@ -2583,7 +2552,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 if let Some(app) = APP.get() {
                     if let Ok(mut a) = app.try_lock() {
                         if a.desk != 0
-                            && a.desktop_menu.hwnd == 0
                             && a.menu == 0
                             && a.popup == 0
                             && a.effects.current(&a.weather) != effects::Effect::None
@@ -2632,7 +2600,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                         if let Ok(mut a) = app.try_lock() {
                             let mut point: POINT = zeroed();
                             GetCursorPos(&mut point);
-                            for id in [a.menu, a.popup, a.calendar.hwnd, a.desktop_menu.hwnd] {
+                            for id in [a.menu, a.popup, a.calendar.hwnd] {
                                 if id == 0 {
                                     continue;
                                 }
@@ -2646,16 +2614,23 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                     if a.calendar.hwnd == id {
                                         let mut bar: RECT = zeroed();
                                         GetWindowRect(a.bar as HWND, &mut bar);
-                                        let (sw, _) = screen();
-                                        let end = a.start(sw)
-                                            + a.slot_offset()
-                                            + a.slots().len() as i32 * 44;
-                                        let clock = point.y >= bar.top
-                                            && point.y < bar.bottom
+                                        let inside = point.x >= bar.left
+                                            && point.x < bar.right
+                                            && point.y >= bar.top
+                                            && point.y < bar.bottom;
+                                        let clock = inside
                                             && if a.settings.options.mac_bar {
+                                                let (sw, _) = screen();
+                                                let end = a.start(sw)
+                                                    + a.slot_offset()
+                                                    + a.slots().len() as i32 * 44;
                                                 point.x >= px(end + 5) && point.x < px(end + 52)
                                             } else {
-                                                point.x >= bar.right - px(86) && point.x < bar.right
+                                                let x = dip(point.x - bar.left);
+                                                let y = dip(point.y - bar.top);
+                                                a.bar_layout()
+                                                    .place(Part::Clock)
+                                                    .is_some_and(|b| b.has(x, y))
                                             };
                                         if clock {
                                             continue;
@@ -2716,9 +2691,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                     } else if kind == 14 {
                         let mut c = a.paint(kind, dip(b.right), dip(b.bottom));
                         glass::spotlight(h, &mut c);
-                    } else if kind == 16 {
-                        let mut c = a.paint(kind, dip(b.right), dip(b.bottom));
-                        glass::rounded(h, &mut c, desktop_menu::RADIUS);
                     } else {
                         let c = a.paint(kind, dip(b.right), dip(b.bottom));
                         BitBlt(dc, 0, 0, b.right, b.bottom, c.dc, 0, 0, SRCCOPY);
@@ -2915,6 +2887,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             0
         }
         WM_LBUTTONDOWN if kind == 1 => {
+            activate_desktop(h);
             let x = dip((l as u32 & 65535) as i16 as i32);
             let y = dip(((l as u32 >> 16) & 65535) as i16 as i32);
             if let Some(app) = APP.get() {
@@ -3077,7 +3050,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
             0
         }
-        WM_LBUTTONUP if kind != 16 && kind != 17 => {
+        WM_LBUTTONUP if kind != 17 => {
             let x = dip((l as u32 & 65535) as i16 as i32);
             let y = dip(((l as u32 >> 16) & 65535) as i16 as i32);
             if let Some(app) = APP.get() {
@@ -3328,20 +3301,17 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                             }
                             InvalidateRect(h, null(), 0);
                         }
+                        0 if !a.settings.options.mac_bar => a.click_bar(h, x, y),
                         0 => {
                             let (sw, _) = screen();
                             let start = a.start(sw);
                             let offset = a.slot_offset();
-                            let x = if a.settings.options.mac_bar {
-                                x + start - 12
-                            } else {
-                                x
-                            };
+                            let x = x + start - 12;
                             let end = start + offset + a.slots().len() as i32 * 44;
-                            if a.settings.options.mac_bar && x >= end + 5 && x < end + 52 {
+                            if x >= end + 5 && x < end + 52 {
                                 show_calendar(&mut a)
-                            } else if a.settings.options.mac_bar && (x < start || x >= end) {
-                            } else if a.settings.options.mac_bar && x >= start && x < start + 44 {
+                            } else if x < start || x >= end {
+                            } else if x < start + 44 {
                                 if let Some(t) = a
                                     .tasks
                                     .iter()
@@ -3351,23 +3321,14 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                 } else {
                                     launch_item(Item::new("Arke", arke()));
                                 }
-                            } else if x >= sw - 8 {
-                                tasks::toggle_desktop(&mut a.saved)
-                            } else if x >= sw - 86 {
-                                show_calendar(&mut a)
-                            } else if x >= start && x < start + 44 {
-                                show_menu(&mut a)
-                            } else if x >= start + 44 && x < start + offset - 6 {
+                            } else if x < start + offset - 6 {
                                 show_search(&mut a)
-                            } else if x >= start + offset
-                                && x < start + offset + a.slots().len() as i32 * 44
-                            {
+                            } else if x >= start + offset {
                                 let id = ((x - start - offset) / 44) as usize;
                                 if let Some(slot) = a.slots().get(id) {
-                                    let offset = (x - start - offset) % 44;
                                     if slot.item.target == "rustshell:start" {
                                         show_menu(&mut a)
-                                    } else if a.settings.options.mac_bar && slot.hwnd.is_some() {
+                                    } else if slot.hwnd.is_some() {
                                         let windows = a.dock_windows(slot.hwnd.unwrap());
                                         let fg = tasks::foreground();
                                         let next = windows
@@ -3378,23 +3339,10 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                         if let Some(id) = next {
                                             tasks::switch(id, false);
                                         }
-                                    } else if offset >= 27
-                                        && a.sessions.iter().any(|v| {
-                                            slot.hwnd
-                                                .is_some_and(|h| tasks::pid(h as HWND) == v.pid)
-                                        })
-                                    {
-                                        show_volume(&mut a)
-                                    } else if let Some(hwnd) = slot.hwnd {
-                                        tasks::switch(hwnd, true)
                                     } else {
                                         launch_item(slot.item.clone())
                                     }
                                 }
-                            } else if x >= sw - 120 && x < sw - 90 {
-                                show_volume(&mut a)
-                            } else if x >= sw - 180 && x < sw - 120 {
-                                show_network(h)
                             }
                         }
                         1 => {
@@ -3597,15 +3545,19 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                         a.selected = (0..a.desktop.len()).collect();
                         InvalidateRect(h, null(), 0);
                     }
-                    if GetAsyncKeyState(VK_CONTROL as i32) < 0 && w == 67 {
-                        let paths = a
-                            .selected
-                            .iter()
-                            .filter_map(|i| a.desktop.get(*i))
-                            .map(|v| v.target.clone())
-                            .collect::<Vec<_>>()
-                            .join("\r\n");
-                        copy_text(h, &paths);
+                    if GetAsyncKeyState(VK_CONTROL as i32) < 0 {
+                        match w as u8 {
+                            b'C' | b'X' => files::copy(h, &selected_paths(&a), w == 88),
+                            b'V' => files::paste(h, &desktop_dir()),
+                            _ => (),
+                        }
+                    }
+                    if w == VK_DELETE as usize && !a.selected.is_empty() {
+                        delete_selected(&mut a);
+                        InvalidateRect(h, null(), 0);
+                    }
+                    if w == VK_F2 as usize && a.selected.len() == 1 {
+                        rename_icon(&a, h, a.selected[0]);
                     }
                     if w == 27 {
                         a.drag = None;
@@ -3619,19 +3571,25 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         }
         WM_RBUTTONUP if kind == 0 => {
             let x = dip((l as u32 & 65535) as i16 as i32);
-            let (sw, _) = screen();
+            let y = dip(((l as u32 >> 16) & 65535) as i16 as i32);
             if let Some(app) = APP.get() {
                 if let Ok(mut a) = app.try_lock() {
-                    let x = if a.settings.options.mac_bar {
-                        x + a.start(sw) - 12
-                    } else {
-                        x
-                    };
-                    let dx = x - a.start(sw) - a.slot_offset();
-                    if dx >= 0 {
-                        if let Some(slot) = a.slots().get((dx / 44) as usize).cloned() {
-                            pin_context(&mut a, slot.item, slot.hwnd, h);
+                    if a.settings.options.mac_bar {
+                        // It starts 12 before the dock does.
+                        let dx = x - 12 - a.slot_offset();
+                        if dx >= 0 {
+                            if let Some(slot) = a.slots().get((dx / 44) as usize).cloned() {
+                                pin_context(&mut a, slot.item, slot.hwnd, h);
+                            }
                         }
+                        return 0;
+                    }
+                    let layout = a.bar_layout();
+                    if let Some((Part::Slot(i), _)) = layout.part(x, y) {
+                        let slot = layout.slots[i].clone();
+                        pin_context(&mut a, slot.item, slot.hwnd, h);
+                    } else {
+                        bar::show_context(&mut a);
                     }
                 }
             }
@@ -3670,7 +3628,33 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
             0
         }
-        WM_RBUTTONDOWN if kind == 1 => {
+        rename::DONE if kind == 1 => {
+            let result = rename::apply();
+            if let Some(app) = APP.get() {
+                let Ok(mut a) = app.try_lock() else {
+                    return 0;
+                };
+                if let Ok(Some((before, after))) = &result {
+                    // It stays where it was.
+                    if let Some(place) = a.prefs.desk.remove(before) {
+                        a.prefs.desk.insert(after.clone(), place);
+                        a.prefs.save();
+                    }
+                    a.desktop = read_desktop(a.prefs.show_ext);
+                    let sort = a.prefs.desktop_sort;
+                    sort_desktop(&mut a.desktop, sort);
+                    a.selection = a.desktop.iter().position(|it| it.target == *after);
+                    a.selected = a.selection.into_iter().collect();
+                }
+            }
+            InvalidateRect(h, null(), 0);
+            if let Err(e) = result {
+                message(&e);
+            }
+            0
+        }
+        WM_RBUTTONUP if kind == 1 => {
+            rename::close(true);
             PostMessageW(h, WM_APP + 51, 0, l);
             0
         }
@@ -3678,10 +3662,17 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             let x = dip((l as u32 & 65535) as i16 as i32);
             let y = dip(((l as u32 >> 16) & 65535) as i16 as i32);
             if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    show_desktop_menu(&mut a, x, y);
-                } else {
+                let Ok(mut a) = app.try_lock() else {
                     PostMessageW(h, WM_APP + 51, 0, l);
+                    return 0;
+                };
+                let hit = pick_for_menu(&mut a, x, y);
+                drop(a);
+                // Nothing is painted while the menu is open.
+                InvalidateRect(h, null(), 0);
+                UpdateWindow(h);
+                if let Ok(mut a) = app.try_lock() {
+                    desktop_context(&mut a, h, hit);
                 }
             }
             0
@@ -3699,127 +3690,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             PostMessageW(h, WM_APP + 51, 0, packed as isize);
             0
         }
-        WM_LBUTTONDOWN if kind == 16 => {
-            let x = dip((l as u32 & 65535) as i16 as i32);
-            let y = dip(((l as u32 >> 16) & 65535) as i16 as i32);
-            if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    if (290..350).contains(&y) || (350..410).contains(&y) {
-                        a.desktop_menu.slider = if y < 350 { 1 } else { 2 };
-                        let v = desktop_menu::slider(x);
-                        if y < 350 {
-                            a.effects.adjust(Some(v), None)
-                        } else {
-                            a.effects.adjust(None, Some(v))
-                        }
-                        SetCapture(h);
-                        InvalidateRect(h, null(), 0);
-                    }
-                }
-            }
-            0
-        }
-        WM_MOUSEMOVE if kind == 16 && GetCapture() != h => {
-            let y = dip(((l as u32 >> 16) & 65535) as i16 as i32);
-            if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    let row = if (44..212).contains(&y) {
-                        (y - 44) / 42
-                    } else {
-                        -1
-                    };
-                    if a.desktop_menu.hover != row {
-                        a.desktop_menu.hover = row;
-                        InvalidateRect(h, null(), 0);
-                    }
-                }
-            }
-            0
-        }
-        WM_MOUSEMOVE if kind == 16 && GetCapture() == h => {
-            let x = dip((l as u32 & 65535) as i16 as i32);
-            if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    let v = desktop_menu::slider(x);
-                    if a.desktop_menu.slider == 1 {
-                        a.effects.adjust(Some(v), None)
-                    } else if a.desktop_menu.slider == 2 {
-                        a.effects.adjust(None, Some(v))
-                    }
-                    InvalidateRect(h, null(), 0);
-                }
-            }
-            0
-        }
-        WM_LBUTTONUP if kind == 16 => {
-            let x = dip((l as u32 & 65535) as i16 as i32);
-            let y = dip(((l as u32 >> 16) & 65535) as i16 as i32);
-            if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    if a.desktop_menu.slider != 0 {
-                        a.desktop_menu.slider = 0;
-                        ReleaseCapture();
-                        a.effects.save();
-                        return 0;
-                    }
-                    if (414..454).contains(&y) {
-                        a.desktop_menu.hwnd = 0;
-                        DestroyWindow(h);
-                        show_weather_settings(&mut a);
-                    } else if (254..282).contains(&y) {
-                        let idx = ((x - 12) / 61).clamp(0, 4) as usize;
-                        a.effects.set([1, 2, 3, 4, 0][idx]);
-                        InvalidateRect(h, null(), 0);
-                        InvalidateRect(a.desk as HWND, null(), 0);
-                    } else if (44..212).contains(&y) {
-                        let row = (y - 44) / 42;
-                        let dx = a.desktop_menu.x;
-                        let dy = a.desktop_menu.y;
-                        let desk = a.desk as HWND;
-                        a.desktop_menu.hwnd = 0;
-                        DestroyWindow(h);
-                        match row {
-                            0 => {
-                                a.desktop = read_desktop(a.prefs.show_ext);
-                                let sort = a.prefs.desktop_sort;
-                                sort_desktop(&mut a.desktop, sort);
-                                InvalidateRect(desk, null(), 0);
-                            }
-                            1 => {
-                                let root = PathBuf::from(desktop_dir());
-                                for n in 0..1000 {
-                                    let name = if n == 0 {
-                                        ui::tr("Yeni klasör").into_owned()
-                                    } else {
-                                        format!("{} ({n})", ui::tr("Yeni klasör"))
-                                    };
-                                    match std::fs::create_dir(root.join(name)) {
-                                        Ok(()) => break,
-                                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                                            continue
-                                        }
-                                        Err(e) => {
-                                            message(&e.to_string());
-                                            break;
-                                        }
-                                    }
-                                }
-                                a.desktop = read_desktop(a.prefs.show_ext);
-                                InvalidateRect(desk, null(), 0);
-                            }
-                            2 => {
-                                shell_open("ms-settings:personalization", "", "");
-                            }
-                            _ => {
-                                desktop_context(&mut a, desk, dx, dy);
-                            }
-                        }
-                    }
-                }
-            }
-            0
-        }
-        WM_RBUTTONUP if kind == 1 => 0,
         WM_LBUTTONDBLCLK if kind == 1 => {
             let x = dip((l as u32 & 65535) as i16 as i32);
             let y = dip(((l as u32 >> 16) & 65535) as i16 as i32);
@@ -4038,7 +3908,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
             0
         }
-        WM_ACTIVATE if (kind == 2 || kind == 3 || kind == 16) && (w & 0xffff) == 0 => {
+        WM_ACTIVATE if (kind == 2 || kind == 3) && (w & 0xffff) == 0 => {
             close_panel(h);
             0
         }
@@ -4115,9 +3985,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 if let Ok(mut a) = app.try_lock() {
                     if kind == 17 {
                         a.weather_panel = 0
-                    } else if kind == 16 {
-                        a.desktop_menu.hwnd = 0;
-                        a.desktop_menu.slider = 0
                     } else if kind == 2 {
                         a.menu = 0
                     } else if kind == 3 {
@@ -4146,8 +4013,10 @@ unsafe fn close_panel(handle: HWND) {
     }
     let mut bounds: RECT = zeroed();
     GetWindowRect(handle, &mut bounds);
-    let (left, bottom, width, height) = (
+    let down = bar::grows_down();
+    let (left, top, bottom, width, height) = (
         bounds.left,
+        bounds.top,
         bounds.bottom,
         bounds.right - bounds.left,
         bounds.bottom - bounds.top,
@@ -4180,7 +4049,7 @@ unsafe fn close_panel(handle: HWND) {
                     win,
                     HWND_TOPMOST,
                     left,
-                    bottom - new_height,
+                    if down { top } else { bottom - new_height },
                     width,
                     new_height,
                     SWP_NOACTIVATE,
@@ -4201,11 +4070,7 @@ unsafe fn close_panel(handle: HWND) {
 }
 unsafe fn create(kind: isize, x: i32, y: i32, w: i32, h: i32, top: bool) -> HWND {
     let ex = WS_EX_TOOLWINDOW
-        | if kind == 14 || kind == 16 {
-            WS_EX_LAYERED
-        } else {
-            0
-        }
+        | if kind == 14 { WS_EX_LAYERED } else { 0 }
         | if top { WS_EX_TOPMOST } else { 0 }
         | if kind == 5 || kind == 4 || kind == 8 || kind == 10 || kind == 11 || kind == 15 {
             WS_EX_NOACTIVATE
@@ -4215,9 +4080,10 @@ unsafe fn create(kind: isize, x: i32, y: i32, w: i32, h: i32, top: bool) -> HWND
     let animated =
         kind == 2 || kind == 3 || kind == 12 || (kind == 13 && MAC_BAR.load(Ordering::Relaxed));
     let mac_motion = animated && MAC_BAR.load(Ordering::Relaxed);
+    let down = bar::grows_down();
     let initial_y = if mac_motion {
         y - 46
-    } else if animated {
+    } else if animated && !down {
         y + h - 1
     } else {
         y
@@ -4287,7 +4153,7 @@ unsafe fn create(kind: isize, x: i32, y: i32, w: i32, h: i32, top: bool) -> HWND
                         window,
                         HWND_TOPMOST,
                         px(x),
-                        px(y + h - height),
+                        px(if down { y } else { y + h - height }),
                         px(w),
                         px(height),
                         SWP_NOACTIVATE,
@@ -4367,16 +4233,15 @@ unsafe fn show_menu(a: &mut App) {
     a.search.clear();
     // Por si se ha instalado algo desde la última vez.
     a.catalog = app_catalog();
-    let (w, h) = screen();
-    let start = a.start(w);
-    let handle = create(
-        2,
-        start.min(w - 610),
-        h - a.bar_height() - 656,
-        600,
-        650,
-        true,
-    );
+    // Its corner, where the button is.
+    let middle = match a.bar_layout().place(Part::Start) {
+        _ if a.settings.options.mac_bar => a.start(screen().0) + 300,
+        Some(b) if a.choices().side.is_vertical() => b.y + 325,
+        Some(b) => b.x + 300,
+        None => 0,
+    };
+    let (x, y) = a.beside_bar(600, 650, middle);
+    let handle = create(2, x, y, 600, 650, true);
     a.menu = handle as isize;
     SetForegroundWindow(handle);
 }
@@ -4409,15 +4274,14 @@ unsafe fn show_calendar(a: &mut App) {
         a.calendar.hwnd = 0;
         return;
     }
-    let (w, h) = screen();
     a.calendar.open();
-    let x = if a.settings.options.mac_bar {
-        (a.start(w) + a.slot_offset() + a.slots().len() as i32 * 44 + 28 - 170)
-            .clamp(0, (w - 340).max(0))
+    let middle = if a.settings.options.mac_bar {
+        a.start(screen().0) + a.slot_offset() + a.slots().len() as i32 * 44 + 28
     } else {
-        w - 354
+        a.bar_middle(Part::Clock)
     };
-    let hwnd = create(12, x, (h - a.bar_height() - 374).max(0), 340, 366, true);
+    let (x, y) = a.beside_bar(340, 366, middle);
+    let hwnd = create(12, x, y, 340, 366, true);
     a.calendar.hwnd = hwnd as isize;
     SetForegroundWindow(hwnd);
 }
@@ -4427,16 +4291,10 @@ unsafe fn show_volume(a: &mut App) {
         a.popup = 0;
         return;
     }
-    let (w, h) = screen();
     let height = 248 + (a.sessions.len().min(7) as i32) * 64;
-    let handle = create(
-        3,
-        w - 460,
-        (h - a.bar_height() - height - 10).max(0),
-        430,
-        height,
-        true,
-    );
+    let middle = a.bar_middle(Part::Volume);
+    let (x, y) = a.beside_bar(430, height, middle);
+    let handle = create(3, x, y, 430, height, true);
     a.popup = handle as isize;
     SetForegroundWindow(handle);
 }
@@ -4679,9 +4537,6 @@ fn main() {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
         let bar = create(0, 0, h - BAR, w, BAR, true);
-        // En Windows se queda la que dejó el Explorador; aquí no hay otro que la ponga.
-        let mut work = r(0, 0, w, h - BAR).raw();
-        SystemParametersInfoW(SPI_SETWORKAREA, 0, (&mut work as *mut RECT).cast(), 2);
         if let Some(app) = APP.get() {
             let mut a = app.lock().unwrap();
             a.bar = bar as isize;
@@ -4727,7 +4582,9 @@ fn main() {
                 workarea::restore(&mut a.fullscreen_fit);
             }
         }
-        set_dock_workarea(false);
+        if let Some(area) = ORIGINAL_WORKAREA.get() {
+            give_workarea(*area);
+        }
         if !hook.is_null() {
             UnhookWindowsHookEx(hook);
         }
