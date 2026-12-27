@@ -32,9 +32,7 @@ mod glass;
 mod graphics;
 mod hover;
 mod icons;
-mod manager_view;
 mod media;
-mod metrics;
 mod network;
 mod platform;
 mod processes;
@@ -148,8 +146,6 @@ struct App {
     preview_group: Vec<isize>,
     preview_thumbs: Vec<isize>,
     preview_cell: i32,
-    metrics: metrics::Metrics,
-    process_query: String,
     notice: isize,
     notice_time: Instant,
     notice_path: Option<PathBuf>,
@@ -157,11 +153,6 @@ struct App {
     snip: isize,
     snip_image: Option<Pixels>,
     snip_drag: Option<(i32, i32, i32, i32)>,
-    manager_view: manager_view::View,
-    manager: isize,
-    process_all: Vec<processes::Entry>,
-    processes: Vec<processes::Entry>,
-    process_last: Instant,
     cache: icons::Cache,
     catalog: Vec<Item>,
     prefs: Preferences,
@@ -249,8 +240,6 @@ impl App {
             preview_group: Vec::new(),
             preview_thumbs: Vec::new(),
             preview_cell: 196,
-            metrics: metrics::Metrics::default(),
-            process_query: String::new(),
             notice: 0,
             notice_time: Instant::now(),
             notice_path: None,
@@ -258,11 +247,6 @@ impl App {
             snip: 0,
             snip_image: None,
             snip_drag: None,
-            manager_view: Default::default(),
-            manager: 0,
-            process_all: Vec::new(),
-            processes: Vec::new(),
-            process_last: Instant::now(),
             cache: icons::Cache::new(),
             catalog,
             desktop,
@@ -616,18 +600,6 @@ impl App {
                     12,
                     400,
                     BLUE,
-                );
-            }
-            6 => {
-                self.manager_view.paint(
-                    &mut c,
-                    &mut self.cache,
-                    w,
-                    h,
-                    &self.processes,
-                    &self.tasks,
-                    &self.process_query,
-                    &self.metrics,
                 );
             }
             5 => {
@@ -1429,15 +1401,6 @@ unsafe fn set_drag_volume(h: HWND, x: i32, width: i32, index: i32) {
 }
 static BAR_HANDLE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static SAVED_SNIP: OnceLock<Mutex<Option<(PathBuf, Option<Pixels>)>>> = OnceLock::new();
-fn filter_processes(list: Vec<processes::Entry>, query: &str) -> Vec<processes::Entry> {
-    let q = query.to_lowercase();
-    let mut filtered: Vec<_> = list
-        .into_iter()
-        .filter(|e| e.name.to_lowercase().contains(&q) || e.pid.to_string().contains(&q))
-        .collect();
-    filtered.sort_by(|a, b| b.memory.cmp(&a.memory).then_with(|| a.name.cmp(&b.name)));
-    filtered
-}
 static WIN_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WIN_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn launch_item(item: Item) {
@@ -1452,9 +1415,10 @@ fn launch_item(item: Item) {
         }
         return;
     }
-    if item.target.to_ascii_lowercase().ends_with("taskmgr.exe")
-        || item.name.eq_ignore_ascii_case("Görev Yöneticisi")
-        || item.name.eq_ignore_ascii_case("Task Manager")
+    let target = item.target.to_ascii_lowercase();
+    if ["taskmgr.exe", "taskman.exe"]
+        .iter()
+        .any(|name| target.ends_with(name))
     {
         let bar = BAR_HANDLE.load(Ordering::Relaxed);
         unsafe {
@@ -1462,6 +1426,18 @@ fn launch_item(item: Item) {
         }
     } else {
         platform::launch_background(item);
+    }
+}
+/// Shows the task manager, the one that is open if there is one.
+fn open_task_manager(a: &mut App) {
+    let open = a.tasks.iter().find(|t| {
+        std::path::Path::new(&t.icon.path)
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("taskman.exe"))
+    });
+    match open {
+        Some(task) => tasks::switch(task.hwnd, false),
+        None => platform::launch_background(Item::new("Görev Yöneticisi", task_manager())),
     }
 }
 static ALT_SWITCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2295,21 +2271,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         m if m == WM_APP + 20 && kind == 0 => {
             if let Some(app) = APP.get() {
                 if let Ok(mut a) = app.lock() {
-                    if a.manager != 0 {
-                        SetForegroundWindow(a.manager as HWND);
-                    } else {
-                        a.process_query.clear();
-                        a.metrics.sample();
-                        a.process_all = processes::scan();
-                        a.processes = filter_processes(a.process_all.clone(), "");
-                        a.process_last = Instant::now();
-                        let (w, h) = screen();
-                        let mw = (w - 32).min(1080).max(400);
-                        let mh = (h - 64).min(690).max(400);
-                        a.manager_view = Default::default();
-                        a.manager = create(6, (w - mw) / 2, (h - mh) / 2, mw, mh, true) as isize;
-                        SetForegroundWindow(a.manager as HWND);
-                    }
+                    open_task_manager(&mut a);
                 }
             }
             0
@@ -2505,17 +2467,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                         if a.notice != 0 && a.notice_time.elapsed() > Duration::from_secs(4) {
                             DestroyWindow(a.notice as HWND);
                             a.notice = 0;
-                        }
-                        if a.manager != 0 {
-                            a.metrics.sample();
-                            InvalidateRect(a.manager as HWND, null(), 0);
-                        }
-                        if a.manager != 0 && a.process_last.elapsed() > Duration::from_secs(3) {
-                            a.process_all = processes::scan();
-                            a.processes = filter_processes(a.process_all.clone(), &a.process_query);
-                            a.process_last = Instant::now();
-
-                            InvalidateRect(a.manager as HWND, null(), 0);
                         }
                     }
                 }
@@ -2927,26 +2878,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
             0
         }
-        WM_CHAR if kind == 6 => {
-            if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    let ch = char::from_u32(w as u32).unwrap_or('\0');
-                    if !matches!(a.manager_view.tab, 0 | 2) {
-                        return 0;
-                    }
-                    if ch == '\u{8}' {
-                        a.process_query.pop();
-                    } else if !ch.is_control() {
-                        a.process_query.push(ch);
-                    }
-                    a.processes = filter_processes(a.process_all.clone(), &a.process_query);
-                    a.manager_view.selected = 0;
-                    a.manager_view.scroll = 0;
-                    InvalidateRect(h, null(), 0);
-                }
-            }
-            0
-        }
         WM_RBUTTONUP if kind == 8 => {
             if let Some(app) = APP.get() {
                 if let Ok(mut a) = app.try_lock() {
@@ -3021,31 +2952,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                     }
                     a.notice = 0;
                     DestroyWindow(h);
-                }
-            }
-            0
-        }
-        WM_MOUSEWHEEL if kind == 6 => {
-            if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    let delta = ((w >> 16) as u16 as i16) as i32;
-                    let mut rect: RECT = zeroed();
-                    GetClientRect(h, &mut rect);
-                    let cap = manager_view::View::capacity(dip(rect.bottom));
-                    let n = if a.manager_view.tab >= 3 {
-                        a.manager_view.extras.len()
-                    } else {
-                        a.manager_view
-                            .rows(&a.processes, &a.tasks, &a.process_query)
-                            .len()
-                    };
-                    if delta < 0 {
-                        a.manager_view.scroll =
-                            (a.manager_view.scroll + 3).min(n.saturating_sub(cap));
-                    } else {
-                        a.manager_view.scroll = a.manager_view.scroll.saturating_sub(3);
-                    }
-                    InvalidateRect(h, null(), 0);
                 }
             }
             0
@@ -3205,101 +3111,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                             if a.capture_panel != 0 {
                                 InvalidateRect(h, null(), 0);
                             }
-                        }
-                        6 => {
-                            let mut rect: RECT = zeroed();
-                            GetClientRect(h, &mut rect);
-                            let (mw, mh) = (dip(rect.right), dip(rect.bottom));
-                            if y < 40 && x > mw - 46 {
-                                a.manager = 0;
-                                DestroyWindow(h);
-                                return 0;
-                            }
-                            if (42..73).contains(&y) && x >= 12 {
-                                let tab = ((x - 12) / 120) as usize;
-                                if tab < manager_view::TABS.len() {
-                                    a.manager_view.set_tab(tab);
-                                    a.process_query.clear();
-                                    a.processes = filter_processes(a.process_all.clone(), "");
-                                }
-                            } else if y >= 99
-                                && y < 119
-                                && a.manager_view.tab != 1
-                                && a.manager_view.tab < 3
-                            {
-                                let cols = manager_view::View::columns(mw);
-                                if let Some(col) =
-                                    (0..7).find(|i| x >= cols[*i] && (*i == 6 || x < cols[*i + 1]))
-                                {
-                                    if col < 5 {
-                                        if a.manager_view.sort == col {
-                                            a.manager_view.descending = !a.manager_view.descending
-                                        } else {
-                                            a.manager_view.sort = col;
-                                            a.manager_view.descending = col != 0;
-                                        }
-                                        a.manager_view.scroll = 0;
-                                        a.manager_view.selected = 0;
-                                    }
-                                }
-                            } else if y >= manager_view::TOP
-                                && y < mh - 43
-                                && matches!(a.manager_view.tab, 0 | 2)
-                            {
-                                let i = a.manager_view.scroll
-                                    + ((y - manager_view::TOP) / manager_view::ROW) as usize;
-                                let rows =
-                                    a.manager_view
-                                        .rows(&a.processes, &a.tasks, &a.process_query);
-                                if let Some(row) = rows.get(i) {
-                                    if row.header {
-                                        return 0;
-                                    }
-                                    a.manager_view.selected = i;
-                                    if x < 42 && row.count > 1 {
-                                        if let Some(key) = row.group.clone() {
-                                            if !a.manager_view.expanded.remove(&key) {
-                                                a.manager_view.expanded.insert(key);
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if y >= mh - 40
-                                && x >= mw - 165
-                                && matches!(a.manager_view.tab, 0 | 2)
-                            {
-                                let rows =
-                                    a.manager_view
-                                        .rows(&a.processes, &a.tasks, &a.process_query);
-                                if let Some(row) = rows.get(a.manager_view.selected) {
-                                    if row.count > 1 {
-                                        if let Some(key) = row.group.clone() {
-                                            a.manager_view.expanded.insert(key);
-                                        }
-                                    } else if row.pid > 4 && row.pid != std::process::id() {
-                                        let msg = ui::wide(&format!(
-                                            "{} (PID {}) işlemi sonlandırılsın mı?",
-                                            row.name, row.pid
-                                        ));
-                                        if MessageBoxW(
-                                            h,
-                                            msg.as_ptr(),
-                                            ui::wide("Görev Yöneticisi").as_ptr(),
-                                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-                                        ) == IDYES
-                                        {
-                                            processes::end(row.pid);
-                                            a.process_all = processes::scan();
-                                            a.processes = filter_processes(
-                                                a.process_all.clone(),
-                                                &a.process_query,
-                                            );
-                                            a.manager_view.selected = 0;
-                                        }
-                                    }
-                                }
-                            }
-                            InvalidateRect(h, null(), 0);
                         }
                         0 if !a.settings.options.mac_bar => a.click_bar(h, x, y),
                         0 => {
@@ -3928,52 +3739,6 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 }
             }
             close_panel(h);
-            0
-        }
-        WM_KEYDOWN if kind == 6 && (w == 38 || w == 40) => {
-            if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    if matches!(a.manager_view.tab, 0 | 2) {
-                        let rows = a
-                            .manager_view
-                            .rows(&a.processes, &a.tasks, &a.process_query);
-                        let mut i = a.manager_view.selected;
-                        loop {
-                            let next = if w == 38 {
-                                i.saturating_sub(1)
-                            } else {
-                                (i + 1).min(rows.len().saturating_sub(1))
-                            };
-                            if next == i {
-                                break;
-                            }
-                            i = next;
-                            if !rows[i].header {
-                                break;
-                            }
-                        }
-                        a.manager_view.selected = i;
-                        let mut rect: RECT = zeroed();
-                        GetClientRect(h, &mut rect);
-                        let cap = manager_view::View::capacity(dip(rect.bottom));
-                        if i < a.manager_view.scroll {
-                            a.manager_view.scroll = i
-                        } else if i >= a.manager_view.scroll + cap {
-                            a.manager_view.scroll = i + 1 - cap
-                        }
-                        InvalidateRect(h, null(), 0);
-                    }
-                }
-            }
-            0
-        }
-        WM_KEYDOWN if w == 27 && kind == 6 => {
-            if let Some(app) = APP.get() {
-                if let Ok(mut a) = app.try_lock() {
-                    a.manager = 0;
-                }
-            }
-            DestroyWindow(h);
             0
         }
         WM_KEYDOWN if w == 27 && (kind == 2 || kind == 3) => {

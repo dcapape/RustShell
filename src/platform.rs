@@ -45,6 +45,13 @@ pub fn rustyard() -> String {
         .to_string_lossy()
         .into_owned()
 }
+pub fn task_manager() -> String {
+    // Otro lanzador como el de Rustyard.
+    windows()
+        .join(r"Unix\taskman.exe")
+        .to_string_lossy()
+        .into_owned()
+}
 /// El programa que mi-os trae detrás de un lanzador, que no tiene ni sus iconos ni sus
 /// ventanas.
 pub fn behind(target: &str) -> Option<PathBuf> {
@@ -54,7 +61,7 @@ pub fn behind(target: &str) -> Option<PathBuf> {
         .to_ascii_lowercase();
     let program = match name.as_str() {
         "notepad.exe" => r"Notepad0\notepad0.exe",
-        "taskmgr.exe" => r"Taskman\taskman.exe",
+        "taskmgr.exe" | "taskman.exe" => r"Taskman\taskman.exe",
         "rustyard.exe" => r"Rustyard\rustyard.exe",
         _ => return None,
     };
@@ -447,7 +454,7 @@ pub fn quick_items() -> Vec<Item> {
         Item::new("Rustyard", rustyard()),
         Item::new("Kayıt Defteri Düzenleyicisi", registry_editor()),
         Item::new("Ayarlar", "ms-settings:"),
-        Item::new("Görev Yöneticisi", system("Taskmgr.exe")),
+        Item::new("Görev Yöneticisi", task_manager()),
         Item::new("Not Defteri", system("notepad.exe")),
         Item::new("Hesap Makinesi", system("calc.exe")),
         Item::dir("Masaüstü", desktop_dir()),

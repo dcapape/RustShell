@@ -728,6 +728,8 @@ pub unsafe fn show_context(a: &mut App) {
     for (i, (label, value)) in SMALL.into_iter().enumerate() {
         item(small, 60 + i, label, o.small_icons == value);
     }
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    item(menu, 70, "Görev Yöneticisi", false);
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
     SetForegroundWindow(a.bar as HWND);
@@ -752,6 +754,7 @@ pub unsafe fn show_context(a: &mut App) {
         44 => o.hide = !o.hide,
         50..=52 => o.combine = COMBINE[choice - 50].1,
         60..=62 => o.small_icons = SMALL[choice - 60].1,
+        70 => return open_task_manager(a),
         _ => return,
     }
     clear_preview(a);
