@@ -40,12 +40,18 @@ pub fn registry_editor() -> String {
 }
 pub fn rustyard() -> String {
     // El lanzador, que abre la versión del gestor si la hay.
-    windows().join(r"Unix\rustyard.exe").to_string_lossy().into_owned()
+    windows()
+        .join(r"Unix\rustyard.exe")
+        .to_string_lossy()
+        .into_owned()
 }
 /// El programa que mi-os trae detrás de un lanzador, que no tiene ni sus iconos ni sus
 /// ventanas.
 pub fn behind(target: &str) -> Option<PathBuf> {
-    let name = Path::new(target).file_name()?.to_str()?.to_ascii_lowercase();
+    let name = Path::new(target)
+        .file_name()?
+        .to_str()?
+        .to_ascii_lowercase();
     let program = match name.as_str() {
         "notepad.exe" => r"Notepad0\notepad0.exe",
         "taskmgr.exe" => r"Taskman\taskman.exe",
@@ -70,6 +76,27 @@ pub fn desktop_dir() -> String {
 }
 pub fn profile() -> String {
     std::env::var("USERPROFILE").unwrap_or_default()
+}
+/// Older versions of mi-os had no `LOCALAPPDATA`, so the settings ended up in the root of the disk.
+pub fn move_old_settings() {
+    const FILES: [&str; 6] = [
+        "layout.json",
+        "settings.json",
+        "desktop-effects.json",
+        "widget.json",
+        "weather.json",
+        "weather-city.txt",
+    ];
+    let (old, new) = (Path::new(r"C:\RustShell"), local().join("RustShell"));
+    let has_settings = FILES.iter().any(|file| old.join(file).is_file());
+    if !has_settings || new.exists() || fs::create_dir_all(&new).is_err() {
+        return;
+    }
+    for file in FILES {
+        let _ = fs::rename(old.join(file), new.join(file));
+    }
+    // Only if nothing is left inside.
+    let _ = fs::remove_dir(old);
 }
 pub fn settings_file() -> PathBuf {
     local().join("RustShell").join("layout.json")
@@ -129,9 +156,13 @@ impl Preferences {
             prefs.has_tools = true;
             for (name, target) in [
                 ("Rustyard", rustyard()),
-                ("Editor del registro", registry_editor()),
+                ("Kayıt Defteri Düzenleyicisi", registry_editor()),
             ] {
-                if !prefs.pins.iter().any(|(_, pin)| pin.eq_ignore_ascii_case(&target)) {
+                if !prefs
+                    .pins
+                    .iter()
+                    .any(|(_, pin)| pin.eq_ignore_ascii_case(&target))
+                {
                     prefs.pins.push((name.into(), target));
                 }
             }
@@ -397,7 +428,7 @@ pub fn quick_items() -> Vec<Item> {
         Item::new("Dosya Gezgini", arke()),
         Item::new("Terminal", terminal()),
         Item::new("Rustyard", rustyard()),
-        Item::new("Editor del registro", registry_editor()),
+        Item::new("Kayıt Defteri Düzenleyicisi", registry_editor()),
         Item::new("Ayarlar", "ms-settings:"),
         Item::new("Görev Yöneticisi", system("Taskmgr.exe")),
         Item::new("Not Defteri", system("notepad.exe")),
@@ -421,7 +452,10 @@ fn installed_apps() -> Vec<Item> {
         const WINDOWS: u16 = 2;
         let mut data = Vec::new();
         let file = fs::File::open(path).map(|file| file.take(4096));
-        if file.and_then(|mut file| file.read_to_end(&mut data)).is_err() {
+        if file
+            .and_then(|mut file| file.read_to_end(&mut data))
+            .is_err()
+        {
             return false;
         }
         let long = |at: usize| {
@@ -439,7 +473,9 @@ fn installed_apps() -> Vec<Item> {
         }
         for file in fs::read_dir(folder.path()).into_iter().flatten().flatten() {
             let path = file.path();
-            let is_program = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+            let is_program = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
             if is_program && !path.ends_with(r"arke\arke.exe") && has_windows(&path) {
                 apps.push(Item::new(&label(&path, false), path.to_string_lossy()));
             }
@@ -566,7 +602,9 @@ pub fn results(query: &str, apps: &[Item], desktop: &[Item], quick: &[Item]) -> 
 }
 pub fn arke_folder(path: &str) -> bool {
     if !use_arke() {
-        message("Para ver carpetas hace falta un explorador. En una terminal: gestor instalar arke");
+        message(
+            "Klasörleri görmek için bir dosya gezgini gerekir. Terminalde: gestor instalar arke",
+        );
         return true;
     }
     let mut cmd = Command::new(arke());
@@ -580,7 +618,7 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
         return false;
     }
     if path.starts_with("ms-settings:") {
-        message("mi-os todavía no tiene estos ajustes.");
+        message("Bu ayarlar mi-os'ta henüz yok.");
         return true;
     }
     let (p, a, v) = (wide(path), wide(args), wide(verb));

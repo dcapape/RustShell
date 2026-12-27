@@ -25,8 +25,11 @@ mod audio;
 mod calendar;
 mod desktop_menu;
 mod effects;
+mod en;
+mod es;
 mod glass;
 mod graphics;
+mod hover;
 mod icons;
 mod manager_view;
 mod media;
@@ -199,6 +202,8 @@ struct App {
     clock_minute: i64,
     /// La que está marcada en la barra como activa.
     marked: isize,
+    /// The part under the pointer, with its window.
+    hot: Option<(isize, R)>,
     desktop_drag_frame: bool,
 }
 impl App {
@@ -297,6 +302,7 @@ impl App {
             last: Instant::now(),
             clock_minute: 0,
             marked: 0,
+            hot: None,
             desktop_drag_frame: false,
         }
     }
@@ -749,11 +755,9 @@ impl App {
                     );
                     for (i, it) in list.iter().take(6).enumerate() {
                         let y = 76 + i as i32 * 51;
-                        c.round(
-                            r(16, y, w - 32, 47),
-                            12,
-                            if i == 0 { 0xd5e5fc } else { WHITE },
-                        );
+                        let part = hover::found_part(i, w);
+                        let normal = if i == 0 { 0xd5e5fc } else { WHITE };
+                        c.round(part, 12, self.shade(self.search_window, part, normal));
                         self.cache
                             .draw(&mut c, r(25, y + 4, 39, 39), 32, &it.icon, &it.name);
                         c.text(r(76, y, w - 96, 47), &it.name, 15, 500, INK);
@@ -761,6 +765,10 @@ impl App {
                 } else {
                     for (i, it) in self.search_suggestions().iter().enumerate() {
                         let x = (w - 6 * 76) / 2 + i as i32 * 76;
+                        let part = hover::suggestion_part(i, w);
+                        if self.is_hot(self.search_window, part) {
+                            c.round(part, 12, WHITE);
+                        }
                         self.cache
                             .draw(&mut c, r(x, 92, 68, 55), 40, &it.icon, &it.name);
                         c.center(r(x, 148, 68, 24), &it.name, 11, 400, INK);
@@ -867,12 +875,23 @@ impl App {
         c.text(r(47, 5, 94, 20), &temperature, 12, 600, bar_ink);
         c.text(r(47, 24, 94, 17), &description, 11, 400, bar_sub);
         let start = self.start(w);
+        for part in [
+            hover::start_part(start),
+            hover::network_part(w),
+            hover::volume_part(w),
+            hover::clock_part(w),
+        ] {
+            if self.is_hot(self.bar, part) {
+                c.round(part, 10, hover::BAR);
+            }
+        }
         c.window_logo(r(start, 5, 40, 40));
         if mac {
             c.glyph(r(start + 45, 5, 37, 38), "", 20, WHITE);
             c.fill(r(start + 84, 12, 1, 24), 0x858895);
         } else {
-            c.round(r(start + 44, 8, 178, 32), 17, WHITE);
+            let part = hover::search_part(start);
+            c.round(part, 17, self.shade(self.bar, part, WHITE));
             c.glyph(r(start + 52, 11, 22, 27), "", 18, SUB);
             c.text(r(start + 77, 11, 130, 26), "Ara", 13, 400, INK);
         }
@@ -880,8 +899,11 @@ impl App {
         for (i, slot) in slots.iter().enumerate() {
             let b = r(start + self.slot_offset() + i as i32 * 44, 4, 42, 42);
             let active = slot.hwnd.is_some_and(|v| v == tasks::foreground());
-            if active {
-                c.round(b, 18, 0xd6dbe8)
+            match (active, self.is_hot(self.bar, b)) {
+                (true, true) => c.round(b, 18, hover::ACTIVE),
+                (true, false) => c.round(b, 18, 0xd6dbe8),
+                (false, true) => c.round(b, 18, hover::BAR),
+                (false, false) => (),
             }
             self.cache.draw(c, b, 26, &slot.item.icon, &slot.item.name);
             if slot.hwnd.is_some() {
@@ -961,6 +983,8 @@ impl App {
             .hash(&mut hash);
         self.selection.hash(&mut hash);
         self.selected.hash(&mut hash);
+        let hot = spots.iter().position(|b| self.is_hot(self.desk, *b));
+        hot.hash(&mut hash);
         for (it, b) in self.desktop.iter().zip(&spots) {
             (&it.name, &it.icon, b.x, b.y, b.w, b.h).hash(&mut hash);
         }
@@ -979,6 +1003,9 @@ impl App {
                         }
                         if self.selected.contains(&i) || self.selection == Some(i) {
                             base.round(*b, 6, 0x4077bd);
+                        }
+                        if hot == Some(i) {
+                            base.blend_round(*b, 6, WHITE, 16);
                         }
                         self.cache.draw(
                             &mut base,
@@ -1078,7 +1105,8 @@ impl App {
     fn paint_menu(&mut self, c: &mut Surface, w: i32, h: i32) {
         c.fill(r(0, 0, w, h), 0xeef1f8);
         c.text(r(28, 18, w - 80, 30), "Başlat", 23, 600, INK);
-        c.round(r(w - 52, 16, 34, 34), 17, WHITE);
+        let gear = r(w - 52, 16, 34, 34);
+        c.round(gear, 17, self.shade(self.menu, gear, WHITE));
         c.glyph(r(w - 52, 16, 34, 34), "", 17, INK);
         c.round(r(22, 58, w - 44, 40), 20, WHITE);
         c.glyph(r(32, 62, 28, 32), "\u{e721}", 18, SUB);
@@ -1095,7 +1123,8 @@ impl App {
             for (i, it) in pinned.iter().enumerate() {
                 let x = 22 + (i % 5) as i32 * 114;
                 let y = 150 + (i / 5) as i32 * 100;
-                c.round(r(x, y, 106, 90), 24, WHITE);
+                let part = hover::pin_part(i);
+                c.round(part, 24, self.shade(self.menu, part, WHITE));
                 self.cache
                     .draw(c, r(x + 27, y + 7, 46, 45), 38, &it.icon, &it.name);
                 c.center(r(x + 6, y + 55, 94, 22), &it.name, 11, 400, INK);
@@ -1152,15 +1181,16 @@ impl App {
                 platform::results(&self.search, &self.catalog, &self.desktop, &quick_items());
             c.text(r(28, 112, 300, 28), "Sonuçlar", 15, 600, INK);
             for (i, it) in results.iter().take(9).enumerate() {
-                let b = r(22, 144 + i as i32 * 48, w - 44, 44);
-                c.round(b, 20, WHITE);
+                let b = hover::result_part(i, w);
+                c.round(b, 20, self.shade(self.menu, b, WHITE));
                 self.cache
                     .draw(c, r(30, b.y + 4, 38, 36), 30, &it.icon, &it.name);
                 c.text(r(78, b.y + 4, w - 100, 36), &it.name, 14, 400, INK);
             }
         }
         c.fill(r(22, 580, w - 44, 1), 0xd1d7e3);
-        c.round(r(w - 96, 594, 76, 36), 10, WHITE);
+        let power = r(w - 96, 594, 76, 36);
+        c.round(power, 10, self.shade(self.menu, power, WHITE));
         c.glyph(r(w - 90, 598, 28, 28), "\u{e7e8}", 16, INK);
         c.text(r(w - 66, 600, 48, 24), "Güç", 12, 500, INK);
         if let Some(i) = self.menu_focus {
@@ -1890,7 +1920,7 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
             view,
             MF_STRING | if checked { MF_CHECKED } else { 0 },
             id,
-            wide(label).as_ptr(),
+            ui::wide(label).as_ptr(),
         );
     }
     for (id, label) in [(21, "Ad"), (22, "Boyut"), (23, "Değiştirilme tarihi")] {
@@ -1903,49 +1933,49 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
                     0
                 },
             id,
-            wide(label).as_ptr(),
+            ui::wide(label).as_ptr(),
         );
     }
-    AppendMenuW(new, MF_STRING, 31, wide("Klasör").as_ptr());
-    AppendMenuW(new, MF_STRING, 32, wide("Metin belgesi").as_ptr());
+    AppendMenuW(new, MF_STRING, 31, ui::wide("Klasör").as_ptr());
+    AppendMenuW(new, MF_STRING, 32, ui::wide("Metin belgesi").as_ptr());
     if hit.is_none() {
-        AppendMenuW(menu, MF_POPUP, view as usize, wide("Görünüm").as_ptr());
+        AppendMenuW(menu, MF_POPUP, view as usize, ui::wide("Görünüm").as_ptr());
         AppendMenuW(
             menu,
             MF_POPUP,
             sort as usize,
-            wide("Sıralama ölçütü").as_ptr(),
+            ui::wide("Sıralama ölçütü").as_ptr(),
         );
-        AppendMenuW(menu, MF_STRING, 2, wide("Yenile").as_ptr());
+        AppendMenuW(menu, MF_STRING, 2, ui::wide("Yenile").as_ptr());
         if a.undo_desktop.is_some() {
-            AppendMenuW(menu, MF_STRING, 7, wide("Taşımayı geri al").as_ptr());
+            AppendMenuW(menu, MF_STRING, 7, ui::wide("Taşımayı geri al").as_ptr());
         }
-        AppendMenuW(menu, MF_POPUP, new as usize, wide("Yeni").as_ptr());
+        AppendMenuW(menu, MF_POPUP, new as usize, ui::wide("Yeni").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        AppendMenuW(menu, MF_STRING, 3, wide("Görüntü ayarları").as_ptr());
-        AppendMenuW(menu, MF_STRING, 8, wide("Kişiselleştir").as_ptr());
-        AppendMenuW(menu, MF_STRING, 9, wide("Terminalde aç").as_ptr());
+        AppendMenuW(menu, MF_STRING, 3, ui::wide("Görüntü ayarları").as_ptr());
+        AppendMenuW(menu, MF_STRING, 8, ui::wide("Kişiselleştir").as_ptr());
+        AppendMenuW(menu, MF_STRING, 9, ui::wide("Terminalde aç").as_ptr());
         let widgets = CreatePopupMenu();
         AppendMenuW(
             widgets,
             MF_STRING | if a.widget.mode == 1 { MF_CHECKED } else { 0 },
             41,
-            wide("Kar animasyonu").as_ptr(),
+            ui::wide("Kar animasyonu").as_ptr(),
         );
         AppendMenuW(
             widgets,
             MF_STRING | if a.widget.mode == 2 { MF_CHECKED } else { 0 },
             42,
-            wide("Hava durumu").as_ptr(),
+            ui::wide("Hava durumu").as_ptr(),
         );
         if a.widget.mode != 0 {
-            AppendMenuW(widgets, MF_STRING, 43, wide("Widget'ı kapat").as_ptr());
+            AppendMenuW(widgets, MF_STRING, 43, ui::wide("Widget'ı kapat").as_ptr());
         }
         AppendMenuW(
             menu,
             MF_POPUP,
             widgets as usize,
-            wide("Masaüstü widget'ı").as_ptr(),
+            ui::wide("Masaüstü widget'ı").as_ptr(),
         );
         let effects = CreatePopupMenu();
         for (id, label) in [
@@ -1959,30 +1989,30 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
                 effects,
                 MF_STRING | if a.effects.mode == id { MF_CHECKED } else { 0 },
                 50 + id as usize,
-                wide(label).as_ptr(),
+                ui::wide(label).as_ptr(),
             );
         }
         AppendMenuW(
             menu,
             MF_POPUP,
             effects as usize,
-            wide("Masaüstü hava efektleri").as_ptr(),
+            ui::wide("Masaüstü hava efektleri").as_ptr(),
         );
     } else {
         DestroyMenu(view);
         DestroyMenu(sort);
         DestroyMenu(new);
-        AppendMenuW(menu, MF_STRING, 1, wide("Aç").as_ptr());
-        AppendMenuW(menu, MF_STRING, 5, wide("Yolları kopyala").as_ptr());
+        AppendMenuW(menu, MF_STRING, 1, ui::wide("Aç").as_ptr());
+        AppendMenuW(menu, MF_STRING, 5, ui::wide("Yolları kopyala").as_ptr());
         AppendMenuW(
             menu,
             MF_STRING,
             6,
-            wide("Geri dönüşüm kutusuna taşı").as_ptr(),
+            ui::wide("Geri dönüşüm kutusuna taşı").as_ptr(),
         );
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    AppendMenuW(menu, MF_STRING, 4, wide("Tümünü seç").as_ptr());
+    AppendMenuW(menu, MF_STRING, 4, ui::wide("Tümünü seç").as_ptr());
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
     SetForegroundWindow(h);
@@ -2083,9 +2113,9 @@ unsafe fn desktop_context(a: &mut App, h: HWND, x: i32, y: i32) {
                     "Yeni metin belgesi"
                 };
                 let name = if n == 0 {
-                    base.to_string()
+                    ui::tr(base).into_owned()
                 } else {
-                    format!("{base} ({n})")
+                    format!("{} ({n})", ui::tr(base))
                 };
                 let path = root.join(if cmd == 32 {
                     format!("{name}.txt")
@@ -2131,7 +2161,7 @@ unsafe fn pin_context(a: &mut App, item: Item, task: Option<isize>, owner: HWND)
         menu,
         MF_STRING,
         1,
-        wide(if pinned {
+        ui::wide(if pinned {
             "Sabitlemeyi kaldır"
         } else {
             "Görev çubuğuna sabitle"
@@ -2139,13 +2169,13 @@ unsafe fn pin_context(a: &mut App, item: Item, task: Option<isize>, owner: HWND)
         .as_ptr(),
     );
     if task.is_some() {
-        AppendMenuW(menu, MF_STRING, 2, wide("Pencereyi kapat").as_ptr());
+        AppendMenuW(menu, MF_STRING, 2, ui::wide("Pencereyi kapat").as_ptr());
     }
     AppendMenuW(
         menu,
         MF_STRING,
         3,
-        wide("Yüklü uygulamaları yönet").as_ptr(),
+        ui::wide("Yüklü uygulamaları yönet").as_ptr(),
     );
     SetForegroundWindow(owner);
     let cmd = TrackPopupMenu(
@@ -2544,6 +2574,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                 *last = Instant::now();
                             }
                         }
+                        hover::track(&mut a);
                         if !a.bar_hidden {
                             hover_preview(&mut a);
                         }
@@ -2685,6 +2716,9 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                     } else if kind == 14 {
                         let mut c = a.paint(kind, dip(b.right), dip(b.bottom));
                         glass::spotlight(h, &mut c);
+                    } else if kind == 16 {
+                        let mut c = a.paint(kind, dip(b.right), dip(b.bottom));
+                        glass::rounded(h, &mut c, desktop_menu::RADIUS);
                     } else {
                         let c = a.paint(kind, dip(b.right), dip(b.bottom));
                         BitBlt(dc, 0, 0, b.right, b.bottom, c.dc, 0, 0, SRCCOPY);
@@ -3169,7 +3203,12 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                         ]
                                     };
                                     for (i, (_, label)) in options.iter().enumerate() {
-                                        AppendMenuW(menu, MF_STRING, i + 1, wide(label).as_ptr());
+                                        AppendMenuW(
+                                            menu,
+                                            MF_STRING,
+                                            i + 1,
+                                            ui::wide(label).as_ptr(),
+                                        );
                                     }
                                     let cmd = TrackPopupMenu(
                                         menu,
@@ -3750,9 +3789,9 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                 let root = PathBuf::from(desktop_dir());
                                 for n in 0..1000 {
                                     let name = if n == 0 {
-                                        "Yeni klasör".to_string()
+                                        ui::tr("Yeni klasör").into_owned()
                                     } else {
-                                        format!("Yeni klasör ({n})")
+                                        format!("{} ({n})", ui::tr("Yeni klasör"))
                                     };
                                     match std::fs::create_dir(root.join(name)) {
                                         Ok(()) => break,
@@ -4162,7 +4201,11 @@ unsafe fn close_panel(handle: HWND) {
 }
 unsafe fn create(kind: isize, x: i32, y: i32, w: i32, h: i32, top: bool) -> HWND {
     let ex = WS_EX_TOOLWINDOW
-        | if kind == 14 { WS_EX_LAYERED } else { 0 }
+        | if kind == 14 || kind == 16 {
+            WS_EX_LAYERED
+        } else {
+            0
+        }
         | if top { WS_EX_TOPMOST } else { 0 }
         | if kind == 5 || kind == 4 || kind == 8 || kind == 10 || kind == 11 || kind == 15 {
             WS_EX_NOACTIVATE
@@ -4197,14 +4240,7 @@ unsafe fn create(kind: isize, x: i32, y: i32, w: i32, h: i32, top: bool) -> HWND
     if handle.is_null() {
         return handle;
     }
-    if kind == 8
-        || kind == 9
-        || kind == 10
-        || kind == 12
-        || kind == 13
-        || kind == 15
-        || kind == 16
-        || kind == 17
+    if kind == 8 || kind == 9 || kind == 10 || kind == 12 || kind == 13 || kind == 15 || kind == 17
     {
         let region = CreateRoundRectRgn(0, 0, px(w) + 1, px(h) + 1, px(42), px(42));
         SetWindowRgn(handle, region, 1);
@@ -4438,12 +4474,8 @@ unsafe fn show_network(hwnd: HWND) {
     };
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, ui::wide(label).as_ptr());
     if let Some(bars) = state.bars {
-        let signal = if ui::english() {
-            format!("Señal Wi-Fi: {}/4", bars.min(4))
-        } else {
-            format!("Wi-Fi sinyali: {}/4", bars.min(4))
-        };
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&signal).as_ptr());
+        let signal = format!("Wi-Fi sinyali: {}/4", bars.min(4));
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, ui::wide(&signal).as_ptr());
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, 1, ui::wide("Ağ ayarları").as_ptr());
@@ -4601,7 +4633,8 @@ unsafe fn spotlight_demo(windows: bool) {
 }
 fn main() {
     unsafe {
-        ui::set_english(settings_view::Options::load().english);
+        platform::move_old_settings();
+        ui::set_language(settings_view::Options::load().language);
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if std::env::args().any(|a| a == "--spotlight-demo" || a == "--windows-demo") {
             let windows = std::env::args().any(|a| a == "--windows-demo");

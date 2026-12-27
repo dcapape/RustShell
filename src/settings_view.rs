@@ -9,7 +9,7 @@ pub struct Options {
     pub minimal: bool,
     pub rounded: bool,
     pub delay: u64,
-    pub english: bool,
+    pub language: ui::Language,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -20,7 +20,7 @@ impl Default for Options {
             minimal: false,
             rounded: true,
             delay: 120,
-            english: true,
+            language: ui::Language::Spanish,
         }
     }
 }
@@ -193,11 +193,7 @@ impl Settings {
             c.round(r(x + 12, 224, width - 24, 44), 14, 0xf0f3f8);
             c.text(
                 r(x + 22, 224, width - 90, 44),
-                if self.options.english {
-                    "Idioma · Español"
-                } else {
-                    "Dil · Türkçe"
-                },
+                self.options.language.title(),
                 13,
                 500,
                 INK,
@@ -218,8 +214,8 @@ impl Settings {
             return false;
         }
         if self.tab == 0 && (224..268).contains(&y) {
-            self.options.english = !self.options.english;
-            ui::set_english(self.options.english);
+            self.options.language = self.options.language.next();
+            ui::set_language(self.options.language);
             self.options.save();
             return true;
         }

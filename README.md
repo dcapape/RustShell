@@ -9,6 +9,14 @@
 
 RustShell provides an alternative taskbar, Dock, app search, and window switcher on Windows. It uses Win32, GDI, and DWM APIs.
 
+## This fork
+
+It is the desktop of [mi-os](https://github.com/dcapape/windrost), a kernel that runs Windows programs. The changes are in the `mi-os` branch; `main` is the original, by [Alttrest](https://github.com/Alttrest/RustShell).
+
+- Languages in their own files: `src/en.rs` and `src/es.rs`. The original text is Turkish. Spanish is the default, and Settings changes it. To add another, copy `src/es.rs` and add it to `Language` in `src/ui.rs`; a test checks that no text is left out.
+- What is under the pointer is highlighted in the taskbar, the desktop, Start and the search panel.
+- It uses the programs of mi-os, and does not ask the Internet for the location.
+
 ## Live preview
 
 ### Windows test (Start menu & taskbar)
@@ -42,7 +50,7 @@ This live demo shows the internet status icon in the Windows taskbar. Select it 
 | Task Manager | Processes, resource usage, and performance graphs |
 | Screen capture | Screenshot selection and recording tools |
 | Calendar and weather | Windows local time and location-based weather |
-| Language | English by default, with Turkish available in Settings |
+| Language | Spanish by default, with English and Turkish available in Settings |
 
 ## Installation
 

@@ -384,7 +384,12 @@ unsafe fn own_icon(path: &str) -> Option<Pixels> {
     };
     const SIDE: i32 = 128;
     const CORNER: f32 = 24.0;
-    let area = R { x: 0, y: 0, w: dip(SIDE), h: dip(SIDE) };
+    let area = R {
+        x: 0,
+        y: 0,
+        w: dip(SIDE),
+        h: dip(SIDE),
+    };
     let mut canvas = Surface::new(SIDE, SIDE)?;
     canvas.fill(area, color);
     canvas.glyph(area, glyph, dip(80), WHITE);
@@ -402,7 +407,11 @@ unsafe fn own_icon(path: &str) -> Option<Pixels> {
         }
         pixel[3] = (255.0 * cover) as u8;
     }
-    Some(Pixels { w: SIDE, h: SIDE, bytes })
+    Some(Pixels {
+        w: SIDE,
+        h: SIDE,
+        bytes,
+    })
 }
 pub fn read(src: &Source) -> Option<(Pixels, &'static str)> {
     unsafe {

@@ -112,7 +112,7 @@ impl Weather {
             (
                 "Hava durumu".into(),
                 if Self::city().is_empty() {
-                    "Elige una ciudad"
+                    "Şehir seçin"
                 } else if self.pending {
                     "Yükleniyor…"
                 } else {

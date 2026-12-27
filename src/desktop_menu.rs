@@ -10,9 +10,11 @@ pub struct DesktopMenu {
 }
 pub const WIDTH: i32 = 330;
 pub const HEIGHT: i32 = 468;
+pub const RADIUS: i32 = 22;
 pub fn draw(c: &mut Surface, a: &App) {
-    c.round(r(0, 0, WIDTH, HEIGHT), 22, 0xb5c2d4);
-    c.round(r(1, 1, WIDTH - 2, HEIGHT - 2), 21, 0xf3f6fb);
+    // The corners are cut when it is shown.
+    c.fill(r(0, 0, WIDTH, HEIGHT), 0xb5c2d4);
+    c.round(r(1, 1, WIDTH - 2, HEIGHT - 2), RADIUS - 1, 0xf3f6fb);
     c.text(r(20, 12, 260, 26), "Masaüstü", 17, 600, INK);
     let rows = [
         ("Yenile", "\u{e72c}"),

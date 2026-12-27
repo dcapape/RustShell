@@ -8,23 +8,7 @@ pub fn spotlight(hwnd: HWND, c: &mut Surface) {
     for y in 0..h {
         for x in 0..w {
             let i = ((y * w + x) * 4) as usize;
-            let mut coverage = 16u32;
-            if ((x as f32) < radius || x as f32 >= w as f32 - radius)
-                && ((y as f32) < radius || y as f32 >= h as f32 - radius)
-            {
-                coverage = 0;
-                for sy in 0..4 {
-                    for sx in 0..4 {
-                        let fx = x as f32 + (sx as f32 + 0.5) / 4.0;
-                        let fy = y as f32 + (sy as f32 + 0.5) / 4.0;
-                        let cx = fx.clamp(radius, w as f32 - radius);
-                        let cy = fy.clamp(radius, h as f32 - radius);
-                        if (fx - cx).powi(2) + (fy - cy).powi(2) <= radius * radius {
-                            coverage += 1;
-                        }
-                    }
-                }
-            }
+            let coverage = corner_coverage(x, y, w, h, radius);
             if coverage == 0 {
                 data[i..i + 4].fill(0);
                 continue;
@@ -56,7 +40,50 @@ pub fn spotlight(hwnd: HWND, c: &mut Surface) {
             data[i + 3] = a as u8;
         }
     }
-    let size = SIZE { cx: w, cy: h };
+    show(hwnd, c);
+}
+// How much of a pixel is inside the rounded window, up to 16.
+fn corner_coverage(x: i32, y: i32, w: i32, h: i32, radius: f32) -> u32 {
+    let (w, h) = (w as f32, h as f32);
+    let near_x = (x as f32) < radius || x as f32 >= w - radius;
+    let near_y = (y as f32) < radius || y as f32 >= h - radius;
+    if !(near_x && near_y) {
+        return 16;
+    }
+    let mut coverage = 0;
+    for sy in 0..4 {
+        for sx in 0..4 {
+            let fx = x as f32 + (sx as f32 + 0.5) / 4.0;
+            let fy = y as f32 + (sy as f32 + 0.5) / 4.0;
+            let cx = fx.clamp(radius, w - radius);
+            let cy = fy.clamp(radius, h - radius);
+            if (fx - cx).powi(2) + (fy - cy).powi(2) <= radius * radius {
+                coverage += 1;
+            }
+        }
+    }
+    coverage
+}
+// An opaque window with antialiased corners.
+pub fn rounded(hwnd: HWND, c: &mut Surface, radius: i32) {
+    let (w, h) = (c.w, c.h);
+    let radius = radius as f32 * scale();
+    let data = c.bytes();
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            let coverage = corner_coverage(x, y, w, h, radius);
+            for part in &mut data[i..i + 3] {
+                *part = (*part as u32 * coverage / 16) as u8;
+            }
+            data[i + 3] = (255 * coverage / 16) as u8;
+        }
+    }
+    show(hwnd, c);
+}
+// The pixels must be premultiplied.
+fn show(hwnd: HWND, c: &Surface) {
+    let size = SIZE { cx: c.w, cy: c.h };
     let origin = POINT { x: 0, y: 0 };
     let blend = Blend {
         op: 0,
@@ -175,15 +202,5 @@ pub fn present(hwnd: HWND, c: &mut Surface, start: i32, end: i32) {
             data[i + 3] = alpha as u8;
         }
     }
-    let size = SIZE { cx: w, cy: h };
-    let origin = POINT { x: 0, y: 0 };
-    let blend = Blend {
-        op: 0,
-        flags: 0,
-        alpha: 255,
-        format: 1,
-    };
-    unsafe {
-        UpdateLayeredWindow(hwnd, null_mut(), null(), &size, c.dc, &origin, 0, &blend, 2);
-    }
+    show(hwnd, c);
 }

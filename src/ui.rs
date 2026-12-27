@@ -1,232 +1,123 @@
+use super::{en, es};
+use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicU8, Ordering},
 };
-static ENGLISH: AtomicBool = AtomicBool::new(true);
-pub fn set_english(value: bool) {
-    ENGLISH.store(value, Ordering::Relaxed);
+
+/// The texts in the source are Turkish; the others live in their own module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    Turkish,
+    English,
+    Spanish,
 }
-pub fn english() -> bool {
-    ENGLISH.load(Ordering::Relaxed)
+
+impl Language {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Turkish => Self::English,
+            Self::English => Self::Spanish,
+            Self::Spanish => Self::Turkish,
+        }
+    }
+    /// For the setting that changes it, always in the language itself.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Turkish => "Dil · Türkçe",
+            Self::English => "Language · English",
+            Self::Spanish => "Idioma · Español",
+        }
+    }
 }
+
+static LANGUAGE: AtomicU8 = AtomicU8::new(Language::Spanish as u8);
+pub fn set_language(value: Language) {
+    LANGUAGE.store(value as u8, Ordering::Relaxed);
+}
+
+const MONTHS: [&str; 12] = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim",
+    "Kasım", "Aralık",
+];
+
 pub fn wide(s: &str) -> Vec<u16> {
     super::wide(&tr(s))
 }
 pub fn tr(s: &str) -> Cow<'_, str> {
-    if !english() {
-        return Cow::Borrowed(s);
+    match LANGUAGE.load(Ordering::Relaxed) {
+        v if v == Language::Turkish as u8 => Cow::Borrowed(s),
+        v if v == Language::Spanish as u8 => translate(s, es::word, es::PARTS, es::WINDOWS),
+        _ => translate(s, en::word, en::PARTS, en::WINDOWS),
     }
-    let translated = match s {
-        "Ara" => "Buscar",
-        "Yeni klasör" => "Nueva carpeta",
-        "Kişiselleştir" => "Personalizar",
-        "Diğer seçenekler" => "Más opciones",
-        "Hava efektleri" => "Efectos del tiempo",
-        "Oto" => "Auto",
-        "Kar" => "Nieve",
-        "Yaprak" => "Hojas",
-        "Yağmur" => "Lluvia",
-        "Hız" => "Velocidad",
-        "Yoğunluk" => "Cantidad",
-        "Hava ayarları" => "Ajustes del tiempo",
-        "Dosya Gezgini" => "Archivos",
-        "Arke ile aç" => "Abrir con Arke",
-        "Ayarlar" => "Ajustes",
-        "Sonuçlar" => "Resultados",
-        "İnternet bağlı" => "Conectado a internet",
-        "İnternet bağlantısı yok" => "Sin conexión a internet",
-        "Ağ bağlantısı" => "Conexión de red",
-        "Mobil ağ" => "Red móvil",
-        "Diğer" => "Otros",
-        "Sınırlı erişim" => "Acceso limitado",
-        "Yalnızca yerel ağ" => "Solo red local",
-        "Ağ ayarları" => "Ajustes de red",
-        "Wi-Fi ayarları" => "Ajustes de Wi-Fi",
-        "Alt çubuk" => "Barra de tareas",
-        "Alt çubuk görünümünü seç" => "Elige el aspecto de la barra de tareas",
-        "Genel" => "General",
-        "Yazılım güncelleme" => "Actualizaciones",
-        "Alt+Tab" => "Alt+Tab",
-        "Aynı uygulamanın pencerelerini grupla" => "Agrupar las ventanas de cada aplicación",
-        "Yalnızca etkin monitör" => "Solo el monitor activo",
-        "Yuvarlak köşeler" => "Esquinas redondeadas",
-        "Sade Alt+Tab teması" => "Alt+Tab sencillo",
-        "Mac tarzı Dock" => "Dock como el de Mac",
-        "Windows (mevcut)" => "Windows (actual)",
-        "Windows Update'i aç" => "Abrir Windows Update",
-        "Windows güncellemelerini denetle ve yükleme seçeneklerini yönet." => {
-            "Busca actualizaciones de Windows y elige cómo se instalan."
+}
+fn translate<'a>(
+    s: &'a str,
+    word: fn(&str) -> Option<&'static str>,
+    parts: &[(&str, &str)],
+    windows: &str,
+) -> Cow<'a, str> {
+    if let Some(found) = word(s) {
+        return Cow::Borrowed(found);
+    }
+    let mut out = s.to_string();
+    for (a, b) in parts {
+        out = out.replace(a, b);
+    }
+    for month in MONTHS {
+        if let Some(rest) = out.strip_prefix(month).filter(|rest| rest.starts_with(' ')) {
+            out = format!("{}{rest}", word(month).unwrap_or(month));
+            break;
         }
-        "Denetleme ve yükleme Windows Ayarları üzerinden yapılır." => {
-            "Se buscan e instalan desde Configuración de Windows."
+    }
+    if let Some(n) = out.strip_suffix(" pencere") {
+        if n.parse::<usize>().is_ok() {
+            out = format!("{n} {windows}");
         }
-        "Bilgisayarı kapat" => "Apagar",
-        "Yeniden başlat" => "Reiniciar",
-        "Güç" => "Energía",
-        "Bilgisayar kapatılsın mı? Açık çalışmalarınızı kaydedin." => {
-            "¿Apagar el equipo? Guarda antes lo que tengas abierto."
-        }
-        "Bilgisayar yeniden başlatılsın mı? Açık çalışmalarınızı kaydedin." => {
-            "¿Reiniciar el equipo? Guarda antes lo que tengas abierto."
-        }
-        "Başlat" => "Inicio",
-        "Başlangıç" => "Arranque",
-        "Başlangıç uygulamaları" => "Aplicaciones de arranque",
-        "İşlemler" => "Procesos",
-        "Performans" => "Rendimiento",
-        "Ayrıntılar" => "Detalles",
-        "Hizmetler" => "Servicios",
-        "Windows hizmetleri" => "Servicios de Windows",
-        "Ad" => "Nombre",
-        "Bellek" => "Memoria",
-        "G/Ç" => "E/S",
-        "Ağ" => "Red",
-        "İşlemlerde ara…" => "Buscar procesos…",
-        "Görev Yöneticisi" => "Administrador de tareas",
-        "Görevi sonlandır" => "Finalizar tarea",
-        "Uygulama ara" => "Buscar aplicaciones",
-        "Uygulama ve dosya ara" => "Buscar aplicaciones y archivos",
-        "Uygulama, dosya ve klasörleri arayın" => "Buscar aplicaciones, archivos y carpetas",
-        "Tüm uygulamalar için aramaya yaz" => "Escribe para buscar en todas",
-        "Sabitlenenler" => "Ancladas",
-        "Pencerelerde ara…" => "Buscar ventanas…",
-        "Pencere" => "Ventana",
-        "Pencereyi göster" => "Mostrar la ventana",
-        "Pencereyi kapat" => "Cerrar la ventana",
-        "Simge durumuna küçült" => "Minimizar",
-        "Seçili pencereyi küçült" => "Minimizar la ventana elegida",
-        "Seçili pencereyi kapat" => "Cerrar la ventana elegida",
-        "Küçültüldü" => "Minimizada",
-        "Yanıt yok" => "No responde",
-        "Zorla kapat" => "Forzar el cierre",
-        "Yenile" => "Actualizar",
-        "Masaüstü ayarları" => "Ajustes del escritorio",
-        "Tümünü seç" => "Seleccionar todo",
-        "Seçilenlerin yollarını kopyala" => "Copiar las rutas elegidas",
-        "Geri dönüşüm kutusuna taşı" => "Mover a la papelera",
-        "Masaüstü" => "Escritorio",
-        "İndirilenler" => "Descargas",
-        "Belgeler" => "Documentos",
-        "Resimler" => "Imágenes",
-        "Müzik" => "Música",
-        "Videolar" => "Vídeos",
-        "Not Defteri" => "Bloc de notas",
-        "Hesap Makinesi" => "Calculadora",
-        "Ses denetimi" => "Control de volumen",
-        "Ses çıkışı" => "Salida de sonido",
-        "Uygulama sesleri" => "Volumen de las aplicaciones",
-        "Şu anda ses kullanan uygulama yok" => "Ninguna aplicación está sonando",
-        "Şimdi çalıyor" => "Sonando ahora",
-        "Medya oturumu yok" => "No suena nada",
-        "Görüntü" => "Captura",
-        "Vídeo" => "Vídeo",
-        "Süre" => "Duración",
-        "Geri sayım" => "Cuenta atrás",
-        "Sınırsız" => "Sin límite",
-        "■ Kaydı durdur" => "■ Parar la grabación",
-        "Ekran kaydı sürüyor" => "Grabando la pantalla",
-        "15 saniye" => "15 segundos",
-        "30 saniye" => "30 segundos",
-        "60 saniye" => "60 segundos",
-        "3 saniye" => "3 segundos",
-        "5 saniye" => "5 segundos",
-        "10 saniye" => "10 segundos",
-        "5 dakika" => "5 minutos",
-        "Kapalı" => "No",
-        "Ekran alıntısı kaydedildi" => "Captura guardada",
-        "Video kaydedildi" => "Vídeo guardado",
-        "Klasörde aç" => "Abrir la carpeta",
-        "Dosya yolunu kopyala" => "Copiar la ruta",
-        "Görüntüyü kopyala" => "Copiar la imagen",
-        "Farklı kaydet" => "Guardar como",
-        "Bildirimi kapat" => "Cerrar el aviso",
-        "Panoya kopyalandı" => "Copiado al portapapeles",
-        "Ekran alıntısını farklı kaydet" => "Guardar la captura como",
-        "Ekran kaydı başlatılamadı. FFmpeg kurulumunu ve Video klasörü erişimini kontrol edin." => {
-            "No se ha podido grabar. Comprueba FFmpeg y el acceso a la carpeta Vídeos."
-        }
-        "Hava durumu" => "El tiempo",
-        "Güneşli" => "Soleado",
-        "Bulutlu" => "Nublado",
-        "Sisli" => "Niebla",
-        "Fırtınalı" => "Tormenta",
-        "Karlı" => "Nieve",
-        "Yağmurlu" => "Lluvia",
-        "Çevrimdışı" => "Sin conexión",
-        "Yükleniyor…" => "Cargando…",
-        "Ocak" => "Enero",
-        "Şubat" => "Febrero",
-        "Mart" => "Marzo",
-        "Nisan" => "Abril",
-        "Mayıs" => "Mayo",
-        "Haziran" => "Junio",
-        "Temmuz" => "Julio",
-        "Ağustos" => "Agosto",
-        "Eylül" => "Septiembre",
-        "Ekim" => "Octubre",
-        "Kasım" => "Noviembre",
-        "Aralık" => "Diciembre",
-        "Pzt" => "Lun",
-        "Sal" => "Mar",
-        "Çar" => "Mié",
-        "Per" => "Jue",
-        "Cum" => "Vie",
-        "Cmt" => "Sáb",
-        "Paz" => "Dom",
-        "Bugün" => "Hoy",
-        "Sağ tık · seçenekler" => "Botón derecho: opciones",
-        _ => {
-            let mut out = s.to_string();
-            for (a, b) in [
-                ("Arka plan işlemleri (", "Procesos en segundo plano ("),
-                ("Uygulamalar (", "Aplicaciones ("),
-                ("Açılma gecikmesi · ", "Espera al abrir · "),
-                ("Başlangıç · ", "Arranque · "),
-                ("Bugün · ", "Hoy · "),
-                ("Bellek  %", "Memoria  %"),
-                (" MB/sn", " MB/s"),
-                (" işlemi sonlandırılsın mı?", " ¿finalizar este proceso?"),
-                (
-                    " zorla sonlandırılsın mı? Kaydedilmemiş veriler kaybolabilir.",
-                    " ¿forzar el cierre? Se perderá lo que no esté guardado.",
-                ),
-                (
-                    " açılamadı. Uygulama veya dosya taşınmış olabilir.",
-                    " no se ha podido abrir. Puede que se haya movido.",
-                ),
-                (" · eski", " · sin actualizar"),
-                ("Geri · ", "Cuenta atrás · "),
-                ("Çekim başlıyor · ", "Captura en · "),
-                (" İptal", " Cancelar"),
-                (" sn", " s"),
-            ] {
-                out = out.replace(a, b);
+    }
+    if out == s {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every text with letters that only Turkish has must be translated.
+    #[test]
+    fn nothing_stays_in_turkish() {
+        const SOURCES: [&str; 11] = [
+            include_str!("calendar.rs"),
+            include_str!("desktop_menu.rs"),
+            include_str!("main.rs"),
+            include_str!("manager_view.rs"),
+            include_str!("platform.rs"),
+            include_str!("recording.rs"),
+            include_str!("settings_view.rs"),
+            include_str!("snipping.rs"),
+            include_str!("switcher.rs"),
+            include_str!("weather.rs"),
+            include_str!("widget.rs"),
+        ];
+        let is_turkish = |s: &str| s.contains(['ğ', 'ı', 'ş', 'Ğ', 'İ', 'Ş']);
+        for line in SOURCES.iter().flat_map(|source| source.lines()) {
+            // Letters on their own belong to the search, which ignores accents.
+            if line.contains(".replace(") || line.contains("assert") || line.contains("fold(") {
+                continue;
             }
-            for month in [
-                "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül",
-                "Ekim", "Kasım", "Aralık",
-            ] {
-                if let Some(rest) = out.strip_prefix(month) {
-                    if rest.starts_with(' ') {
-                        out = format!("{}{}", tr(month), rest);
-                        break;
-                    }
+            for text in line.split('"').skip(1).step_by(2) {
+                for (word, parts) in [
+                    (en::word as fn(&str) -> _, en::PARTS),
+                    (es::word, es::PARTS),
+                ] {
+                    let done = translate(text, word, parts, "");
+                    assert!(!is_turkish(&done), "{text} -> {done}");
                 }
             }
-            if let Some(n) = out.strip_suffix(" pencere") {
-                if n.parse::<usize>().is_ok() {
-                    out = format!("{n} ventanas");
-                }
-            }
-            if let Some(n) = out.strip_prefix("Süre · ") {
-                out = format!("Duración · {n}");
-            }
-            return if out == s {
-                Cow::Borrowed(s)
-            } else {
-                Cow::Owned(out)
-            };
         }
-    };
-    Cow::Borrowed(translated)
+    }
 }
