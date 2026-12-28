@@ -2009,8 +2009,8 @@ unsafe fn desktop_context(a: &mut App, h: HWND, hit: Option<usize>) {
             files::paste(h, &folder);
         }
         26 => {
-            let desk = h as isize;
-            std::thread::spawn(move || SHEmptyRecycleBinW(desk as HWND, null(), 0));
+            // Without an owner: the desktop would come in front of the windows with the question.
+            std::thread::spawn(|| SHEmptyRecycleBinW(null_mut(), null(), 0));
         }
         7 => {
             if let Some(old) = a.undo_desktop.take() {
