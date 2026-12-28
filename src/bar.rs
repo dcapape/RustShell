@@ -425,7 +425,8 @@ impl App {
                 || self.menu != 0
                 || self.popup != 0
                 || self.calendar.hwnd != 0
-                || self.preview != 0;
+                || self.preview != 0
+                || tray::is_panel_open();
             if needed {
                 self.dock_activity = Instant::now();
             }

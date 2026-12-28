@@ -2288,6 +2288,10 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             watch::received(h, w, l);
             0
         }
+        watch::ASKED if kind == 1 => {
+            watch::wait(h);
+            0
+        }
         WM_TIMER if kind == 1 && w == watch::TIMER => {
             watch::refresh(h);
             0

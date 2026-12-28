@@ -4,6 +4,8 @@ use windows_sys::Win32::Foundation::HANDLE;
 
 /// What Windows sends to the desktop window with each change.
 pub const CHANGED: u32 = WM_APP + 53;
+/// Asks the desktop window to read it again, from any thread.
+pub const ASKED: u32 = WM_APP + 54;
 /// The changes come in groups: it is read again when they stop.
 pub const TIMER: usize = 3;
 const PAUSE: u32 = 200;
@@ -50,8 +52,12 @@ pub unsafe fn received(h: HWND, change: WPARAM, process: LPARAM) {
     if !lock.is_null() {
         SHChangeNotification_Unlock(lock);
     }
+    wait(h);
+}
+pub unsafe fn wait(h: HWND) {
     SetTimer(h, TIMER, PAUSE, None);
 }
+/// Reads the desktop again. The timer goes on until it can be done.
 pub unsafe fn refresh(h: HWND) {
     let Some(Ok(mut a)) = APP.get().map(|app| app.try_lock()) else {
         return;
@@ -76,8 +82,7 @@ fn look_at_bin(h: HWND) {
         let known = SHQueryRecycleBinW(null(), &mut info) >= 0;
         let full = known && info.i64NumItems > 0;
         if platform::BIN_FULL.swap(full, Ordering::Relaxed) != full {
-            // A timer has to be set by the thread of the window.
-            PostMessageW(desk as HWND, WM_TIMER, TIMER, 0);
+            PostMessageW(desk as HWND, ASKED, 0, 0);
         }
     });
 }

@@ -309,6 +309,9 @@ fn panel_size(count: usize) -> (i32, i32) {
     let rows = count.div_ceil(COLUMNS).max(1) as i32;
     (12 + columns * CELL, 12 + rows * CELL)
 }
+pub fn is_panel_open() -> bool {
+    PANEL_WINDOW.load(Ordering::Relaxed) != 0
+}
 pub unsafe fn toggle_panel(a: &App) {
     let old = PANEL_WINDOW.swap(0, Ordering::Relaxed);
     if old != 0 && IsWindow(old as HWND) != 0 {
@@ -383,7 +386,7 @@ impl App {
                 (None, Some(image)) => c.bitmap(place, image),
                 (None, None) => (),
             }
-            c.words(r(56, 10, w - 68, 20), &balloon.title, 14, 600, INK);
+            c.text(r(56, 10, w - 68, 20), &balloon.title, 14, 600, INK);
             let top = balloon.top();
             c.words(r(56, top, w - 68, h - top - 8), &balloon.text, 12, 400, INK);
         }
@@ -611,7 +614,9 @@ pub unsafe fn click_balloon(h: HWND, accept: bool) {
     let _ = BALLOON_WINDOW.compare_exchange(h as isize, 0, Ordering::Relaxed, Ordering::Relaxed);
     let first = {
         let mut balloons = BALLOONS.lock().unwrap();
-        (!balloons.is_empty()).then(|| balloons.remove(0))
+        // Another one may have taken its place since.
+        let is_shown = balloons.first().is_some_and(|b| b.since.is_some());
+        is_shown.then(|| balloons.remove(0))
     };
     DestroyWindow(h);
     if let Some(balloon) = first {

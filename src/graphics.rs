@@ -72,7 +72,7 @@ pub fn measure(s: &str, sz: i32, weight: i32, width: i32) -> (i32, i32) {
         let font = text_font_of(sz, weight);
         let old = SelectObject(dc, font);
         let mut b = r(0, 0, width, 0).raw();
-        let t = wide(s);
+        let t = ui::wide(s);
         let flags = DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_LEFT;
         DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut b, flags);
         SelectObject(dc, old);

@@ -303,7 +303,8 @@ unsafe fn stock_icon(id: SHSTOCKICONID) -> Option<Pixels> {
     if SHGetStockIconInfo(id, SHGSI_ICON, &mut info) < 0 {
         return None;
     }
-    let image = from_icon(info.hIcon);
+    // The handle is of a small one, but it also tells where the others are.
+    let image = binary_icon(&from_wide(&info.szPath), info.iIcon).or_else(|| from_icon(info.hIcon));
     DestroyIcon(info.hIcon);
     image
 }
