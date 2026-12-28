@@ -227,6 +227,8 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Yoğunluk" => "Density",
         "Hava ayarları" => "Weather settings",
         "Dosya Gezgini" => "Files",
+        "Geri Dönüşüm Kutusu" => "Recycle Bin",
+        "Geri Dönüşüm Kutusunu Boşalt" => "Empty Recycle Bin",
         _ => return None,
     })
 }

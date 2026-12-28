@@ -297,6 +297,16 @@ unsafe fn binary_icon(path: &str, index: i32) -> Option<Pixels> {
     }
     best
 }
+unsafe fn stock_icon(id: SHSTOCKICONID) -> Option<Pixels> {
+    let mut info: SHSTOCKICONINFO = zeroed();
+    info.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
+    if SHGetStockIconInfo(id, SHGSI_ICON, &mut info) < 0 {
+        return None;
+    }
+    let image = from_icon(info.hIcon);
+    DestroyIcon(info.hIcon);
+    image
+}
 unsafe fn shortcut_icon(path: &str) -> Option<Pixels> {
     use windows::{
         core::{Interface, PCWSTR},
@@ -420,6 +430,9 @@ pub fn read(src: &Source) -> Option<(Pixels, &'static str)> {
             if let Some(v) = shell_image(&format!(r"shell:AppsFolder\{}", src.app), 256) {
                 return Some((v, "AppsFolder"));
             }
+        }
+        if let Some(full) = platform::BIN_ICONS.iter().position(|name| name == path) {
+            return stock_icon([SIID_RECYCLER, SIID_RECYCLERFULL][full]).map(|v| (v, "Stock"));
         }
         let exe = path.to_ascii_lowercase().ends_with(".exe");
         if path.to_ascii_lowercase().ends_with(".lnk") {

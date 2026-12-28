@@ -43,13 +43,16 @@ impl R {
 }
 /// The font of the texts, for the controls of Windows.
 pub fn text_font(sz: i32) -> HFONT {
+    text_font_of(sz, 400)
+}
+fn text_font_of(sz: i32, weight: i32) -> HFONT {
     unsafe {
         CreateFontW(
             -px(sz),
             0,
             0,
             0,
-            400,
+            weight,
             0,
             0,
             0,
@@ -60,6 +63,22 @@ pub fn text_font(sz: i32) -> HFONT {
             DEFAULT_PITCH as u32,
             wide(FACE).as_ptr(),
         )
+    }
+}
+/// What a text takes in lines of up to that width.
+pub fn measure(s: &str, sz: i32, weight: i32, width: i32) -> (i32, i32) {
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        let font = text_font_of(sz, weight);
+        let old = SelectObject(dc, font);
+        let mut b = r(0, 0, width, 0).raw();
+        let t = wide(s);
+        let flags = DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_LEFT;
+        DrawTextW(dc, t.as_ptr(), (t.len() - 1) as i32, &mut b, flags);
+        SelectObject(dc, old);
+        DeleteObject(font);
+        DeleteDC(dc);
+        (dip(b.right) + 1, dip(b.bottom) + 1)
     }
 }
 pub fn px(n: i32) -> i32 {
@@ -414,6 +433,11 @@ impl Surface {
             );
             SelectObject(self.dc, old);
         }
+    }
+    /// A text in as many lines as it takes.
+    pub fn words(&mut self, b: R, s: &str, sz: i32, weight: i32, c: u32) {
+        let flags = DT_WORDBREAK | DT_LEFT | DT_NOPREFIX;
+        self.text_flags(b, s, sz, weight, c, FACE, flags)
     }
     pub fn text(&mut self, b: R, s: &str, sz: i32, weight: i32, c: u32) {
         self.text_flags(

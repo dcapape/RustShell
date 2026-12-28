@@ -44,7 +44,9 @@ mod switcher;
 mod tasks;
 mod theme;
 mod thumbnail;
+mod tray;
 mod ui;
+mod watch;
 mod weather;
 mod widget;
 mod workarea;
@@ -469,6 +471,7 @@ impl App {
         let mut c = Surface::new(px(w), px(h)).unwrap();
         match kind {
             1 => self.paint_desktop(&mut c, w, h),
+            tray::PANEL | tray::TIP | tray::BALLOON => self.paint_tray(&mut c, kind, w, h),
             15 => self.widget.draw(&mut c, &self.weather, w, h),
             17 => {
                 c.round(r(0, 0, w, h), 20, 0xc5d2e3);
@@ -1359,13 +1362,13 @@ fn a_selected_empty() -> bool {
         .and_then(|a| a.try_lock().ok().map(|v| v.selected.is_empty()))
         .unwrap_or(true)
 }
-unsafe fn recycle(items: &[Item]) {
+unsafe fn recycle(items: &[String]) {
     if items.is_empty() {
         return;
     }
     let mut paths: Vec<u16> = Vec::new();
     for item in items {
-        paths.extend(item.target.encode_utf16());
+        paths.extend(item.encode_utf16());
         paths.push(0);
     }
     paths.push(0);
@@ -1717,13 +1720,22 @@ unsafe fn rename_icon(a: &App, h: HWND, i: usize) {
     let (sw, sh) = screen();
     let spots = desktop_pos(&a.desktop, &a.prefs, sw, sh);
     if let (Some(item), Some(b)) = (a.desktop.get(i), spots.get(i)) {
+        if platform::is_bin(&item.target) {
+            return;
+        }
         let top = b.y + a.prefs.icon_size() + 18;
         rename::start(h, item, r(b.x, top, b.w, 22));
     }
 }
-/// Reads the desktop again, with the same icons selected.
-fn reload_desktop(a: &mut App) {
-    let selected = selected_paths(a);
+/// Reads the desktop again, with the same icons selected. Returns whether something changed.
+fn reload_desktop(a: &mut App) -> bool {
+    let selected: Vec<_> = a
+        .selected
+        .iter()
+        .filter_map(|i| a.desktop.get(*i))
+        .map(|item| item.target.clone())
+        .collect();
+    let before = a.desktop.clone();
     a.desktop = read_desktop(a.prefs.show_ext);
     let sort = a.prefs.desktop_sort;
     sort_desktop(&mut a.desktop, sort);
@@ -1731,22 +1743,24 @@ fn reload_desktop(a: &mut App) {
         .filter(|i| selected.contains(&a.desktop[*i].target))
         .collect();
     a.selection = a.selected.first().copied();
+    a.desktop != before
 }
+/// The chosen files. The Recycle Bin is not one.
 fn selected_paths(a: &App) -> Vec<String> {
     a.selected
         .iter()
         .filter_map(|i| a.desktop.get(*i))
+        .filter(|item| !platform::is_bin(&item.target))
         .map(|item| item.target.clone())
         .collect()
 }
-unsafe fn delete_selected(a: &mut App) {
-    let items: Vec<_> = a
-        .selected
-        .iter()
-        .filter_map(|i| a.desktop.get(*i).cloned())
-        .collect();
-    recycle(&items);
-    reload_desktop(a);
+/// It may ask, so it does not stop the desktop.
+fn delete_selected(a: &App) {
+    let paths = selected_paths(a);
+    std::thread::spawn(move || unsafe {
+        recycle(&paths);
+        files::reload();
+    });
 }
 /// Selects the icon at that point, or none.
 unsafe fn pick_for_menu(a: &mut App, x: i32, y: i32) -> Option<usize> {
@@ -1896,6 +1910,15 @@ unsafe fn desktop_context(a: &mut App, h: HWND, hit: Option<usize>) {
             ui::wide("Masaüstü hava efektleri").as_ptr(),
         );
         AppendMenuW(menu, MF_STRING, 15, ui::wide("Hava ayarları").as_ptr());
+    } else if hit.is_some_and(|i| platform::is_bin(&a.desktop[i].target)) {
+        DestroyMenu(view);
+        DestroyMenu(sort);
+        DestroyMenu(new);
+        AppendMenuW(menu, MF_STRING, 1, ui::wide("Aç").as_ptr());
+        let is_full = platform::BIN_FULL.load(Ordering::Relaxed);
+        let state = if is_full { 0 } else { MF_GRAYED };
+        let label = ui::wide("Geri Dönüşüm Kutusunu Boşalt");
+        AppendMenuW(menu, MF_STRING | state, 26, label.as_ptr());
     } else {
         DestroyMenu(view);
         DestroyMenu(sort);
@@ -1984,6 +2007,10 @@ unsafe fn desktop_context(a: &mut App, h: HWND, hit: Option<usize>) {
                 None => desktop_dir(),
             };
             files::paste(h, &folder);
+        }
+        26 => {
+            let desk = h as isize;
+            std::thread::spawn(move || SHEmptyRecycleBinW(desk as HWND, null(), 0));
         }
         7 => {
             if let Some(old) = a.undo_desktop.take() {
@@ -2244,6 +2271,27 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         // El fondo no pasa por delante de las ventanas al pulsarlo, y la barra no les quita el
         // teclado: si no, nunca encontraría activa la que hay que minimizar.
         WM_MOUSEACTIVATE if kind == 0 || kind == 1 => MA_NOACTIVATE as LRESULT,
+        WM_MOUSEMOVE..=WM_MBUTTONDBLCLK
+            if (kind == 0 || kind == tray::PANEL) && tray::mouse(h, kind, m, l) =>
+        {
+            0
+        }
+        WM_ACTIVATE if kind == tray::PANEL && (w & 0xffff) == 0 => {
+            tray::close_panel(h);
+            0
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP if kind == tray::BALLOON => {
+            tray::click_balloon(h, m == WM_LBUTTONUP);
+            0
+        }
+        watch::CHANGED if kind == 1 => {
+            watch::received(h, w, l);
+            0
+        }
+        WM_TIMER if kind == 1 && w == watch::TIMER => {
+            watch::refresh(h);
+            0
+        }
         m if m == WM_APP + 40 && kind == 0 => {
             if let Some(app) = APP.get() {
                 if let Ok(mut a) = app.lock() {
@@ -2464,6 +2512,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                 InvalidateRect(a.capture_panel as HWND, null(), 0);
                             }
                         }
+                        tray::tick(&a);
                         if a.notice != 0 && a.notice_time.elapsed() > Duration::from_secs(4) {
                             DestroyWindow(a.notice as HWND);
                             a.notice = 0;
@@ -2495,6 +2544,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                             }
                         }
                         hover::track(&mut a);
+                        tray::hover(&a);
                         if !a.bar_hidden {
                             hover_preview(&mut a);
                         }
@@ -3169,6 +3219,19 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                             a.selected = vec![i];
                                         }
                                     }
+                                    let on_bin = b.iter().zip(&a.desktop).any(|(b, item)| {
+                                        platform::is_bin(&item.target) && b.has(x, y)
+                                    });
+                                    let is_bin_dragged = a
+                                        .selected
+                                        .iter()
+                                        .filter_map(|i| a.desktop.get(*i))
+                                        .any(|item| platform::is_bin(&item.target));
+                                    if on_bin && !is_bin_dragged {
+                                        delete_selected(&a);
+                                        InvalidateRect(h, null(), 0);
+                                        return 0;
+                                    }
                                     let (cw, ch) = cell(&a.prefs);
                                     let dx = ((x - x0) as f32 / cw as f32).round() as i32;
                                     let dy = ((y - y0) as f32 / ch as f32).round() as i32;
@@ -3364,7 +3427,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                         }
                     }
                     if w == VK_DELETE as usize && !a.selected.is_empty() {
-                        delete_selected(&mut a);
+                        delete_selected(&a);
                         InvalidateRect(h, null(), 0);
                     }
                     if w == VK_F2 as usize && a.selected.len() == 1 {
@@ -3837,7 +3900,7 @@ unsafe fn create(kind: isize, x: i32, y: i32, w: i32, h: i32, top: bool) -> HWND
     let ex = WS_EX_TOOLWINDOW
         | if kind == 14 { WS_EX_LAYERED } else { 0 }
         | if top { WS_EX_TOPMOST } else { 0 }
-        | if kind == 5 || kind == 4 || kind == 8 || kind == 10 || kind == 11 || kind == 15 {
+        | if [4, 5, 8, 10, 11, 15, tray::TIP, tray::BALLOON].contains(&kind) {
             WS_EX_NOACTIVATE
         } else {
             0
@@ -3871,9 +3934,9 @@ unsafe fn create(kind: isize, x: i32, y: i32, w: i32, h: i32, top: bool) -> HWND
     if handle.is_null() {
         return handle;
     }
-    if kind == 8 || kind == 9 || kind == 10 || kind == 12 || kind == 13 || kind == 15 || kind == 17
-    {
-        let region = CreateRoundRectRgn(0, 0, px(w) + 1, px(h) + 1, px(42), px(42));
+    if [8, 9, 10, 12, 13, 15, 17].contains(&kind) || kind >= tray::PANEL {
+        let corner = px(if kind >= tray::PANEL { 16 } else { 42 });
+        let region = CreateRoundRectRgn(0, 0, px(w) + 1, px(h) + 1, corner, corner);
         SetWindowRgn(handle, region, 1);
     }
     SetWindowLongPtrW(handle, GWLP_USERDATA, kind);
@@ -4335,6 +4398,8 @@ fn main() {
             GetModuleHandleW(null()),
             0,
         );
+        tray::start();
+        watch::start(desk);
         SetTimer(bar, 1, 500, None);
         SetTimer(bar, 2, 25, None);
         let mut msg: MSG = zeroed();

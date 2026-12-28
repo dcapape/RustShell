@@ -227,6 +227,8 @@ pub fn word(s: &str) -> Option<&'static str> {
             "Para ver carpetas hace falta un explorador. En una terminal: gestor instalar arke"
         }
         "Bu ayarlar mi-os'ta henüz yok." => "mi-os todavía no tiene estos ajustes.",
+        "Geri Dönüşüm Kutusu" => "Papelera de reciclaje",
+        "Geri Dönüşüm Kutusunu Boşalt" => "Vaciar la papelera",
         _ => return None,
     })
 }

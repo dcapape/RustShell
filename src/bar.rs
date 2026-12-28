@@ -107,6 +107,10 @@ pub enum Part {
     Start,
     Search,
     Slot(usize),
+    /// The arrow of the icons that do not fit.
+    Hidden,
+    /// An icon of the notification area.
+    Tray(usize),
     Network,
     Volume,
     Clock,
@@ -120,15 +124,14 @@ pub struct Layout {
     pub labels: bool,
     /// Whether a slot stands for all the windows of its program.
     pub combined: bool,
-    /// The arrow of the hidden icons, that shares a part with the network.
-    pub arrow: Option<R>,
-    pub bars: Option<R>,
 }
 impl Layout {
     /// `length` is the long side. `combined` has one slot for each program.
     pub fn new(
         o: &Choices,
         length: i32,
+        // How many icons of the notification area, and whether there are more.
+        (tray, more): (usize, bool),
         separate: Vec<tasks::Slot>,
         combined: Vec<tasks::Slot>,
     ) -> Self {
@@ -159,18 +162,17 @@ impl Layout {
             end -= 30;
             parts.push((Part::Volume, at(end, 30, 4)));
         }
-        let mut tray = 0;
-        let mut one = |shown: bool| {
-            shown.then(|| {
-                tray += 30;
-                at(end - tray, 30, 4)
-            })
-        };
-        let arrow = one(o.hidden_icons);
-        let bars = one(o.network);
-        if tray > 0 {
-            end -= tray;
-            parts.push((Part::Network, at(end, tray, 4)));
+        if o.network {
+            end -= 30;
+            parts.push((Part::Network, at(end, 30, 4)));
+        }
+        for i in (0..tray).rev() {
+            end -= 26;
+            parts.push((Part::Tray(i), at(end, 26, 4)));
+        }
+        if more {
+            end -= 24;
+            parts.push((Part::Hidden, at(end, 24, 4)));
         }
         let weather = match (vertical, o.small) {
             (true, false) => 48,
@@ -268,8 +270,6 @@ impl Layout {
             icon: if cell == tight || o.small { 20 } else { 26 },
             labels: label > 0,
             combined: is_combined,
-            arrow,
-            bars,
         }
     }
     pub fn part(&self, x: i32, y: i32) -> Option<(Part, R)> {
@@ -308,7 +308,8 @@ impl App {
             }
         }
         let length = if choices.side.is_vertical() { h } else { w };
-        Layout::new(&choices, length, separate, combined)
+        let tray = tray::split(choices.hidden_icons);
+        Layout::new(&choices, length, tray, separate, combined)
     }
     /// Where a panel of that size goes, beside the taskbar and as near that point of it as it
     /// can be.
@@ -487,14 +488,11 @@ impl App {
                 }
                 Part::Search => self.paint_search(c, b, choices.search, vertical),
                 Part::Slot(i) => self.paint_slot(c, b, &layout, i, front, choices),
+                Part::Hidden => c.glyph(b, "\u{e70d}", 15, INK),
+                Part::Tray(i) => tray::draw(c, b, i),
                 Part::Network => {
-                    if let Some(arrow) = layout.arrow {
-                        c.glyph(arrow, "\u{e70d}", 15, INK);
-                    }
-                    if let Some(bars) = layout.bars {
-                        let color = if network::online() { INK } else { SUB };
-                        c.glyph(bars, network::glyph(), 17, color);
-                    }
+                    let color = if network::online() { INK } else { SUB };
+                    c.glyph(b, network::glyph(), 17, color);
                 }
                 Part::Volume => c.glyph(b, self.sound.glyph(), 18, INK),
                 Part::Clock => {
@@ -630,7 +628,9 @@ impl App {
             return;
         };
         match part {
-            Part::Weather => (),
+            // `tray::mouse` tells the program of an icon.
+            Part::Weather | Part::Tray(_) => (),
+            Part::Hidden => tray::toggle_panel(self),
             Part::Start => show_menu(self),
             Part::Search => show_search(self),
             Part::Network => show_network(h),
@@ -789,7 +789,9 @@ mod tests {
                         whens.iter().flat_map(|a| whens.iter().map(|b| (*a, *b)))
                     {
                         for flags in 0..8 {
-                            for windows in [0, 3, 40] {
+                            for (windows, tray) in
+                                [(0, (0, false)), (3, (4, true)), (40, (8, false))]
+                            {
                                 let o = Choices {
                                     side,
                                     search,
@@ -803,7 +805,7 @@ mod tests {
                                 let place = o.place(w, h);
                                 let length = place.w.max(place.h);
                                 let layout =
-                                    Layout::new(&o, length, slots(5, windows), slots(5, 2));
+                                    Layout::new(&o, length, tray, slots(5, windows), slots(5, 2));
                                 let inside = r(0, 0, place.w, place.h);
                                 for (i, (part, b)) in layout.parts.iter().enumerate() {
                                     assert!(
@@ -830,8 +832,8 @@ mod tests {
             combine: When::Full,
             ..Default::default()
         };
-        assert!(Layout::new(&o, 1024, slots(2, 2), slots(2, 1)).labels);
-        let full = Layout::new(&o, 1024, slots(2, 9), slots(2, 1));
+        assert!(Layout::new(&o, 1024, (0, false), slots(2, 2), slots(2, 1)).labels);
+        let full = Layout::new(&o, 1024, (0, false), slots(2, 9), slots(2, 1));
         assert!(!full.labels);
         assert_eq!(full.slots.len(), 3);
     }

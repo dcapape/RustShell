@@ -6,6 +6,7 @@ use std::fs;
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::UI::Shell as ws;
 pub fn local() -> PathBuf {
@@ -270,6 +271,30 @@ pub fn fold(s: &str) -> String {
         .replace('ş', "s")
         .replace('ğ', "g")
 }
+/// The Recycle Bin, that is in the desktop but not in its folder.
+const BIN: &str = "shell:RecycleBinFolder";
+pub static BIN_FULL: AtomicBool = AtomicBool::new(false);
+/// What its icon goes by, empty and full.
+pub const BIN_ICONS: [&str; 2] = ["recycler:empty", "recycler:full"];
+pub fn is_bin(target: &str) -> bool {
+    target == BIN
+}
+fn bin_item() -> Item {
+    let mut item = Item::new("Geri Dönüşüm Kutusu", BIN);
+    item.icon.path = BIN_ICONS[BIN_FULL.load(Ordering::Relaxed) as usize].into();
+    item
+}
+fn open_bin() -> bool {
+    let program = if use_arke() {
+        arke()
+    } else {
+        windows()
+            .join("explorer.exe")
+            .to_string_lossy()
+            .into_owned()
+    };
+    Command::new(program).arg(BIN).spawn().is_ok()
+}
 pub fn read_desktop(show_ext: bool) -> Vec<Item> {
     let mut items = Vec::new();
     for folder in [desktop_dir(), known(&FOLDERID_PublicDesktop)] {
@@ -291,7 +316,8 @@ pub fn read_desktop(show_ext: bool) -> Vec<Item> {
             items.push(item);
         }
     }
-    items.sort_by_key(|it| (!it.folder, fold(&it.name)));
+    items.push(bin_item());
+    items.sort_by_key(|it| (!is_bin(&it.target), !it.folder, fold(&it.name)));
     items
 }
 pub fn desktop_pos(items: &[Item], prefs: &Preferences, w: i32, h: i32) -> Vec<R> {
@@ -398,6 +424,7 @@ pub fn sort_desktop(items: &mut [Item], mode: u8) {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs());
         (
+            !is_bin(&it.target),
             !it.folder,
             match mode {
                 1 => size,
@@ -675,6 +702,9 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
 }
 pub fn launch(item: &Item) -> bool {
     let target = &item.target;
+    if is_bin(target) {
+        return open_bin();
+    }
     if item.folder || Path::new(target).is_dir() {
         return arke_folder(target);
     }

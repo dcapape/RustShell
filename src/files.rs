@@ -114,7 +114,7 @@ pub unsafe fn paste(owner: HWND, folder: &str) {
     });
 }
 /// Shows the desktop as it is now. Not for the thread of the windows.
-unsafe fn reload() {
+pub unsafe fn reload() {
     if let Some(app) = APP.get() {
         let mut a = app.lock().unwrap();
         reload_desktop(&mut a);

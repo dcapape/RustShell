@@ -42,6 +42,8 @@ impl App {
             desktop_pos(&self.desktop, &self.prefs, w, dip(client.bottom))
         } else if id == self.menu {
             self.menu_parts(w)
+        } else if GetWindowLongPtrW(window, GWLP_USERDATA) == tray::PANEL {
+            self.tray_parts()
         } else if id == self.search_window {
             self.search_parts(w)
         } else {
