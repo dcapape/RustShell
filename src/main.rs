@@ -4163,7 +4163,6 @@ unsafe fn show_network(hwnd: HWND) {
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, 1, ui::wide("Ağ ayarları").as_ptr());
-    AppendMenuW(menu, MF_STRING, 2, ui::wide("Wi-Fi ayarları").as_ptr());
     SetForegroundWindow(hwnd);
     let cmd = TrackPopupMenu(
         menu,
@@ -4177,9 +4176,6 @@ unsafe fn show_network(hwnd: HWND) {
     DestroyMenu(menu);
     if cmd == 1 {
         platform::shell_open("ms-settings:network-status", "", "");
-    }
-    if cmd == 2 {
-        platform::shell_open("ms-settings:network-wifi", "", "");
     }
 }
 unsafe fn switcher_probe() {

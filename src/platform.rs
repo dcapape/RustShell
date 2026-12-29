@@ -675,11 +675,16 @@ pub fn arke_folder(path: &str) -> bool {
     cmd.spawn().is_ok()
 }
 /// The pages that the settings window of mi-os has, by the names of Windows.
-const SETTINGS: [&str; 5] = [
+const SETTINGS: [&str; 10] = [
     "ms-settings:",
     "ms-settings:dateandtime",
     "ms-settings:regionlanguage",
     "ms-settings:regionformatting",
+    "ms-settings:network",
+    "ms-settings:network-status",
+    "ms-settings:network-ethernet",
+    "ms-settings:network-advancedsettings",
+    "ms-settings:network-proxy",
     "ms-settings:about",
 ];
 fn open_settings(page: &str) -> bool {
