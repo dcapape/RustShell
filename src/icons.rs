@@ -389,6 +389,7 @@ unsafe fn own_icon(path: &str) -> Option<Pixels> {
     let name = std::path::Path::new(path).file_name()?.to_str()?;
     let (glyph, color) = match name.to_ascii_lowercase().as_str() {
         "arke.exe" => ("\u{e8b7}", 0xd89b00),
+        "configuracion.exe" => ("\u{e713}", 0x5b6470),
         "consola.exe" => ("\u{e756}", 0x2b2f38),
         "regedit.exe" => ("\u{e7b8}", 0x0078d7),
         _ => return None,

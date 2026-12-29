@@ -227,7 +227,7 @@ impl Item {
         }
         if target.starts_with("ms-settings:") {
             icon.path = windows()
-                .join(r"ImmersiveControlPanel\SystemSettings.exe")
+                .join("configuracion.exe")
                 .to_string_lossy()
                 .to_string();
         }
@@ -674,12 +674,26 @@ pub fn arke_folder(path: &str) -> bool {
     }
     cmd.spawn().is_ok()
 }
+/// The pages that the settings window of mi-os has, by the names of Windows.
+const SETTINGS: [&str; 5] = [
+    "ms-settings:",
+    "ms-settings:dateandtime",
+    "ms-settings:regionlanguage",
+    "ms-settings:regionformatting",
+    "ms-settings:about",
+];
+fn open_settings(page: &str) -> bool {
+    let program = windows().join("configuracion.exe");
+    SETTINGS.contains(&page) && Command::new(program).arg(page).spawn().is_ok()
+}
 pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
     if path.trim().is_empty() {
         return false;
     }
     if path.starts_with("ms-settings:") {
-        message("Bu ayarlar mi-os'ta henüz yok.");
+        if !open_settings(path) {
+            message("Bu ayarlar mi-os'ta henüz yok.");
+        }
         return true;
     }
     // The launchers are for the terminal: from here they would open a console of their own.

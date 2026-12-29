@@ -47,6 +47,8 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Ad" => "Name",
         "Ağ" => "Network",
         "Görev Yöneticisi" => "Task Manager",
+        "Tarih ve saat ayarları" => "Date and time settings",
+        "RustShell ayarları" => "RustShell settings",
         "Uygulama ara" => "Search apps",
         "Uygulama ve dosya ara" => "Search apps and files",
         "Uygulama, dosya ve klasörleri arayın" => "Search apps, files and folders",

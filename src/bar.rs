@@ -132,6 +132,8 @@ impl Layout {
         length: i32,
         // How many icons of the notification area, and whether there are more.
         (tray, more): (usize, bool),
+        // How long the clock is, if it shows.
+        clock: Option<i32>,
         separate: Vec<tasks::Slot>,
         combined: Vec<tasks::Slot>,
     ) -> Self {
@@ -150,14 +152,10 @@ impl Layout {
         // From the end: the desktop, the clock and the tray.
         let mut end = length - 8;
         parts.push((Part::Desktop, at(end, 8, 0)));
-        let clock = match (vertical, o.small) {
-            (true, false) => 42,
-            (true, true) => 26,
-            (false, false) => 82,
-            (false, true) => 50,
-        };
-        end -= clock;
-        parts.push((Part::Clock, at(end, clock, 4)));
+        if let Some(clock) = clock {
+            end -= clock;
+            parts.push((Part::Clock, at(end, clock, 4)));
+        }
         if o.volume {
             end -= 30;
             parts.push((Part::Volume, at(end, 30, 4)));
@@ -309,7 +307,8 @@ impl App {
         }
         let length = if choices.side.is_vertical() { h } else { w };
         let tray = tray::split(choices.hidden_icons);
-        Layout::new(&choices, length, tray, separate, combined)
+        let clock = clock::length(choices.side.is_vertical(), choices.small);
+        Layout::new(&choices, length, tray, clock, separate, combined)
     }
     /// Where a panel of that size goes, beside the taskbar and as near that point of it as it
     /// can be.
@@ -497,13 +496,12 @@ impl App {
                 }
                 Part::Volume => c.glyph(b, self.sound.glyph(), 18, INK),
                 Part::Clock => {
-                    let now = chrono::Local::now();
-                    let time = now.format("%H:%M").to_string();
+                    let time = clock::time();
                     if small {
                         c.center(b, &time, 12, 400, INK);
                         continue;
                     }
-                    let date = now.format("%d/%m/%Y").to_string();
+                    let date = clock::date();
                     let (top, bottom) = (r(b.x, b.y, b.w, 21), r(b.x, b.y + 20, b.w, 19));
                     c.center(top, &time, 12, 400, INK);
                     c.center(bottom, &date, 11, 400, INK);
@@ -730,6 +728,8 @@ pub unsafe fn show_context(a: &mut App) {
         item(small, 60 + i, label, o.small_icons == value);
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    item(menu, 71, "Tarih ve saat ayarları", false);
+    item(menu, 72, "RustShell ayarları", false);
     item(menu, 70, "Görev Yöneticisi", false);
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
@@ -756,6 +756,14 @@ pub unsafe fn show_context(a: &mut App) {
         50..=52 => o.combine = COMBINE[choice - 50].1,
         60..=62 => o.small_icons = SMALL[choice - 60].1,
         70 => return open_task_manager(a),
+        71 => {
+            platform::shell_open("ms-settings:dateandtime", "", "");
+            return;
+        }
+        72 => {
+            PostMessageW(a.bar as HWND, WM_APP + 40, 0, 0);
+            return;
+        }
         _ => return,
     }
     clear_preview(a);
@@ -805,8 +813,10 @@ mod tests {
                                 };
                                 let place = o.place(w, h);
                                 let length = place.w.max(place.h);
+                                let clock = (windows != 3).then_some(length / 10);
+                                let (separate, combined) = (slots(5, windows), slots(5, 2));
                                 let layout =
-                                    Layout::new(&o, length, tray, slots(5, windows), slots(5, 2));
+                                    Layout::new(&o, length, tray, clock, separate, combined);
                                 let inside = r(0, 0, place.w, place.h);
                                 for (i, (part, b)) in layout.parts.iter().enumerate() {
                                     assert!(
@@ -833,8 +843,8 @@ mod tests {
             combine: When::Full,
             ..Default::default()
         };
-        assert!(Layout::new(&o, 1024, (0, false), slots(2, 2), slots(2, 1)).labels);
-        let full = Layout::new(&o, 1024, (0, false), slots(2, 9), slots(2, 1));
+        assert!(Layout::new(&o, 1024, (0, false), Some(82), slots(2, 2), slots(2, 1)).labels);
+        let full = Layout::new(&o, 1024, (0, false), Some(82), slots(2, 9), slots(2, 1));
         assert!(!full.labels);
         assert_eq!(full.slots.len(), 3);
     }

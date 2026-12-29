@@ -24,6 +24,7 @@ use windows_sys::Win32::{
 mod audio;
 mod bar;
 mod calendar;
+mod clock;
 mod effects;
 mod en;
 mod es;
@@ -1323,7 +1324,10 @@ impl App {
             self.media = next;
             self.last = Instant::now();
         }
-        let minute = chrono::Utc::now().timestamp() / 60;
+        // Another zone also changes it, although the minute is the same.
+        let now = chrono::Local::now();
+        let step = if clock::has_seconds() { 1 } else { 60 };
+        let minute = (now.timestamp() + i64::from(now.offset().local_minus_utc())) / step;
         let clock_changed = self.clock_minute != minute;
         self.clock_minute = minute;
         let active = tasks::foreground();
@@ -1406,16 +1410,13 @@ static BAR_HANDLE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsi
 static SAVED_SNIP: OnceLock<Mutex<Option<(PathBuf, Option<Pixels>)>>> = OnceLock::new();
 static WIN_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WIN_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The settings of the system. Its own are in the menu of the taskbar.
+fn open_settings() {
+    platform::shell_open("ms-settings:", "", "");
+}
 fn launch_item(item: Item) {
     if item.target == "ms-settings:" || item.name == "Ayarlar" {
-        unsafe {
-            PostMessageW(
-                BAR_HANDLE.load(Ordering::Relaxed) as HWND,
-                WM_APP + 40,
-                0,
-                0,
-            );
-        }
+        open_settings();
         return;
     }
     let target = item.target.to_ascii_lowercase();
@@ -2295,6 +2296,11 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         WM_TIMER if kind == 1 && w == watch::TIMER => {
             watch::refresh(h);
             0
+        }
+        WM_SETTINGCHANGE | WM_TIMECHANGE if kind == 0 => {
+            clock::refresh();
+            InvalidateRect(h, null(), 0);
+            DefWindowProcW(h, m, w, l)
         }
         m if m == WM_APP + 40 && kind == 0 => {
             if let Some(app) = APP.get() {
@@ -3329,14 +3335,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                     InvalidateRect(h, null(), 0);
                                 }
                             } else if y >= 16 && y < 50 && x >= width - 56 {
-                                unsafe {
-                                    PostMessageW(
-                                        BAR_HANDLE.load(Ordering::Relaxed) as HWND,
-                                        WM_APP + 40,
-                                        0,
-                                        0,
-                                    );
-                                }
+                                open_settings();
                                 close_panel(h);
                                 a.menu = 0;
                             } else if a.search.is_empty() {
@@ -3691,12 +3690,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                 a.menu = 0;
                             }
                         } else if current == 1 {
-                            PostMessageW(
-                                BAR_HANDLE.load(Ordering::Relaxed) as HWND,
-                                WM_APP + 40,
-                                0,
-                                0,
-                            );
+                            open_settings();
                             close_panel(h);
                             a.menu = 0;
                         } else if current >= 2 {
@@ -4404,6 +4398,7 @@ fn main() {
         );
         tray::start();
         watch::start(desk);
+        clock::refresh();
         SetTimer(bar, 1, 500, None);
         SetTimer(bar, 2, 25, None);
         let mut msg: MSG = zeroed();

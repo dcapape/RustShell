@@ -74,7 +74,7 @@ impl Settings {
     }
     pub fn paint(&self, c: &mut Surface, w: i32, h: i32) {
         c.fill(r(0, 0, w, h), 0xf1f4fa);
-        c.text(r(22, 10, w - 75, 36), "Ayarlar", 23, 600, INK);
+        c.text(r(22, 10, w - 75, 36), "RustShell ayarları", 23, 600, INK);
         c.round(r(w - 43, 12, 30, 30), 15, 0xe0e6f0);
         c.glyph(r(w - 43, 12, 30, 30), "\u{e8bb}", 14, INK);
         for (i, label) in ["Genel", "Alt+Tab", "Yazılım güncelleme", "Alt çubuk"]
