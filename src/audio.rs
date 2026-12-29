@@ -1,5 +1,9 @@
 //! Windows Core Audio, bound to the current default playback endpoint.
 use std::ptr::null;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Mutex,
+};
 use windows::{
     core::{Interface, Result},
     Win32::{
@@ -52,12 +56,14 @@ pub fn read() -> Audio {
     }
 }
 pub fn toggle() -> Result<()> {
+    let _change = Change;
     unsafe {
         let (_, ep) = endpoint()?;
         ep.SetMute(!ep.GetMute()?.as_bool(), null())
     }
 }
 pub fn set(level: i32) -> Result<()> {
+    let _change = Change;
     unsafe {
         let (_, ep) = endpoint()?;
         ep.SetMasterVolumeLevelScalar(level.clamp(0, 100) as f32 / 100., null())?;
@@ -160,6 +166,7 @@ pub fn sessions() -> Vec<Session> {
     }
 }
 pub fn set_session(pid: u32, level: i32) -> Result<()> {
+    let _change = Change;
     unsafe {
         let (dev, _) = endpoint()?;
         let manager: IAudioSessionManager2 = dev.Activate(CLSCTX_ALL, None)?;
@@ -180,6 +187,7 @@ pub fn set_session(pid: u32, level: i32) -> Result<()> {
 }
 
 pub fn toggle_session(pid: u32) -> Result<()> {
+    let _change = Change;
     unsafe {
         let (dev, _) = endpoint()?;
         let manager: IAudioSessionManager2 = dev.Activate(CLSCTX_ALL, None)?;
@@ -195,22 +203,36 @@ pub fn toggle_session(pid: u32) -> Result<()> {
         Ok(())
     }
 }
-pub fn poll_background() -> Option<(Audio, Vec<Session>)> {
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex, OnceLock,
-    };
+/// How many times this program has changed a volume.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a change when it is dropped, once the new volume is already in place.
+struct Change;
+
+impl Drop for Change {
+    fn drop(&mut self) {
+        CHANGES.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+type Sample = (Audio, Vec<Session>);
+
+/// Reads the volumes in another thread and returns what the previous call asked for. A sample that
+/// began before the last change made here is dropped: it would bring the old volume back until the
+/// next one.
+pub fn poll_background() -> Option<Sample> {
     static BUSY: AtomicBool = AtomicBool::new(false);
-    static RESULT: OnceLock<Mutex<Option<(Audio, Vec<Session>)>>> = OnceLock::new();
-    let result = RESULT.get_or_init(|| Mutex::new(None));
-    let ready = result.lock().unwrap().take();
+    static RESULT: Mutex<Option<(u64, Sample)>> = Mutex::new(None);
+    let ready = RESULT.lock().unwrap().take();
     if !BUSY.swap(true, Ordering::AcqRel) {
         std::thread::spawn(|| {
             let _com = super::Com::init();
+            let changes = CHANGES.load(Ordering::Acquire);
             let sample = (read(), sessions());
-            *RESULT.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(sample);
+            *RESULT.lock().unwrap() = Some((changes, sample));
             BUSY.store(false, Ordering::Release);
         });
     }
-    ready
+    let (changes, sample) = ready?;
+    (changes == CHANGES.load(Ordering::Acquire)).then_some(sample)
 }
