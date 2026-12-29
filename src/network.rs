@@ -47,14 +47,30 @@ fn profile(p: ConnectionProfile) -> Status {
         bars,
     }
 }
-fn query() -> Status {
+/// What the older functions of Windows say, where there are no connection profiles, as in mi-os: only
+/// whether there is a way out.
+fn way_out() -> Status {
+    use windows_sys::Win32::Networking::WinInet::InternetGetConnectedState;
+    const NETWORK: u8 = 3;
+    let mut flags = 0;
+    if unsafe { InternetGetConnectedState(&mut flags, 0) } == 0 {
+        return Status::default();
+    }
+    Status {
+        kind: NETWORK,
+        level: NetworkConnectivityLevel::InternetAccess.0,
+        ..Status::default()
+    }
+}
+/// Nothing if the system has no connection profiles.
+fn query() -> Option<Status> {
     use windows_sys::Win32::{
         Foundation::FreeLibrary,
         System::LibraryLoader::{GetProcAddress, LoadLibraryW},
     };
     let lib = unsafe { LoadLibraryW(super::wide("combase.dll").as_ptr()) };
     if lib.is_null() {
-        return Status::default();
+        return None;
     }
     let (init, uninit) = unsafe {
         (
@@ -66,7 +82,7 @@ fn query() -> Status {
         unsafe {
             FreeLibrary(lib);
         }
-        return Status::default();
+        return None;
     };
     let init: unsafe extern "system" fn(u32) -> i32 = unsafe { std::mem::transmute(init) };
     let uninit: unsafe extern "system" fn() = unsafe { std::mem::transmute(uninit) };
@@ -74,27 +90,26 @@ fn query() -> Status {
         unsafe {
             FreeLibrary(lib);
         }
-        return Status::default();
+        return None;
     }
     let result = (|| {
         if let Ok(p) = NetworkInformation::GetInternetConnectionProfile() {
             let s = profile(p);
             if s.level == NetworkConnectivityLevel::InternetAccess.0 {
-                return s;
+                return Some(s);
             }
         }
+        let list = NetworkInformation::GetConnectionProfiles().ok()?;
         let mut best = Status::default();
-        if let Ok(list) = NetworkInformation::GetConnectionProfiles() {
-            for i in 0..list.Size().unwrap_or(0) {
-                if let Ok(p) = list.GetAt(i) {
-                    let s = profile(p);
-                    if s.level > best.level {
-                        best = s;
-                    }
+        for i in 0..list.Size().unwrap_or(0) {
+            if let Ok(p) = list.GetAt(i) {
+                let s = profile(p);
+                if s.level > best.level {
+                    best = s;
                 }
             }
         }
-        best
+        Some(best)
     })();
     unsafe {
         uninit();
@@ -113,7 +128,7 @@ pub fn refresh() -> bool {
         {
             *last = Some(Instant::now());
             std::thread::spawn(|| {
-                let next = query();
+                let next = query().unwrap_or_else(way_out);
                 let mut state = STATE.get_or_init(Default::default).lock().unwrap();
                 if *state != next {
                     *state = next;
