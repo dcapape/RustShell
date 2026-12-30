@@ -430,15 +430,16 @@ impl App {
         unsafe {
             let mut pt: POINT = zeroed();
             GetCursorPos(&mut pt);
-            let (x, y) = (dip(pt.x), dip(pt.y));
+            let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let on_screen = (0..sw).contains(&pt.x) && (0..sh).contains(&pt.y);
             let at_edge = match choices.side {
-                Side::Bottom => y >= h - SEEN,
-                Side::Top => y < SEEN,
-                Side::Left => x < SEEN,
-                Side::Right => x >= w - SEEN,
+                Side::Bottom => pt.y >= sh - px(SEEN),
+                Side::Top => pt.y < px(SEEN),
+                Side::Left => pt.x < px(SEEN),
+                Side::Right => pt.x >= sw - px(SEEN),
             };
-            let needed = at_edge
-                || self.dock_progress > 0.1 && b.has(x, y)
+            let needed = on_screen && at_edge
+                || self.dock_progress > 0.1 && b.has(dip(pt.x), dip(pt.y))
                 || self.menu != 0
                 || self.popup != 0
                 || self.calendar.hwnd != 0
@@ -465,11 +466,20 @@ impl App {
                 Side::Left => (-away, 0),
                 Side::Right => (away, 0),
             };
+            let win = self.bar as HWND;
+            let (x, y) = (px(b.x + dx), px(b.y + dy));
+            // Another monitor may start where this one ends.
+            let seen = inside(x, y, b.raw(), (sw, sh));
+            SetWindowRgn(
+                win,
+                CreateRectRgn(seen.left, seen.top, seen.right, seen.bottom),
+                1,
+            );
             SetWindowPos(
-                self.bar as HWND,
+                win,
                 null_mut(),
-                px(b.x + dx),
-                px(b.y + dy),
+                x,
+                y,
                 0,
                 0,
                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
@@ -678,6 +688,16 @@ impl App {
         }
     }
 }
+/// The part of a window that is in the screen, from its corner, when it is moved to `x`, `y`.
+fn inside(x: i32, y: i32, window: RECT, (sw, sh): (i32, i32)) -> RECT {
+    let (w, h) = (window.right - window.left, window.bottom - window.top);
+    RECT {
+        left: (-x).max(0),
+        top: (-y).max(0),
+        right: w.min(sw - x),
+        bottom: h.min(sh - y),
+    }
+}
 fn sound_badge(b: R) -> R {
     r(b.x + b.w - 15, b.y + b.h - 24, 17, 18)
 }
@@ -740,6 +760,27 @@ mod tests {
     }
     fn overlap(a: R, b: R) -> bool {
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+    #[test]
+    fn a_hidden_bar_stays_in_its_screen() {
+        let bar = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let (upright, flat) = (bar(0, 0, 70, 768), bar(0, 0, 1024, 48));
+        for (x, y, window, seen) in [
+            (0, 0, upright, (0, 0, 70, 768)),
+            (-68, 0, upright, (68, 0, 70, 768)),
+            (1022, 0, upright, (0, 0, 2, 768)),
+            (0, -46, flat, (0, 46, 1024, 48)),
+            (0, 766, flat, (0, 0, 1024, 2)),
+            (0, 720, flat, (0, 0, 1024, 48)),
+        ] {
+            let b = inside(x, y, window, (1024, 768));
+            assert_eq!((b.left, b.top, b.right, b.bottom), seen);
+        }
     }
     #[test]
     fn nothing_is_on_top_of_anything() {
