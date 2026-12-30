@@ -218,6 +218,9 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Klasörleri görmek için bir dosya gezgini gerekir. Terminalde: gestor instalar arke" => {
             "Viewing folders needs a file manager. In a terminal: gestor instalar arke"
         }
+        "Sanderling yüklü değil. İnternetten indirilip yüklensin mi?" => {
+            "Sanderling, the web browser, is not installed. Download it from the Internet and install it?"
+        }
         "Bu ayarlar mi-os'ta henüz yok." => "mi-os does not have these settings yet.",
         "Yeni klasör" => "New folder",
         "Kişiselleştir" => "Personalize",

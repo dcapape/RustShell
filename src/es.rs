@@ -228,6 +228,9 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Klasörleri görmek için bir dosya gezgini gerekir. Terminalde: gestor instalar arke" => {
             "Para ver carpetas hace falta un explorador. En una terminal: gestor instalar arke"
         }
+        "Sanderling yüklü değil. İnternetten indirilip yüklensin mi?" => {
+            "Sanderling, el navegador, no está instalado. ¿Descargarlo de Internet e instalarlo?"
+        }
         "Bu ayarlar mi-os'ta henüz yok." => "mi-os todavía no tiene estos ajustes.",
         "Geri Dönüşüm Kutusu" => "Papelera de reciclaje",
         "Geri Dönüşüm Kutusunu Boşalt" => "Vaciar la papelera",

@@ -392,6 +392,8 @@ unsafe fn own_icon(path: &str) -> Option<Pixels> {
         "configuracion.exe" => ("\u{e713}", 0x5b6470),
         "consola.exe" => ("\u{e756}", 0x2b2f38),
         "regedit.exe" => ("\u{e7b8}", 0x0078d7),
+        // Until it is installed. Then it has its own.
+        "sanderling.exe" => ("\u{e774}", 0x0f7b6c),
         _ => return None,
     };
     const SIDE: i32 = 128;

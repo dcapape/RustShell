@@ -46,6 +46,22 @@ pub fn rustyard() -> String {
         .to_string_lossy()
         .into_owned()
 }
+/// The web browser, where the package manager of mi-os puts it.
+pub fn sanderling() -> String {
+    r"C:\Apps\sanderling\sanderling.exe".into()
+}
+/// Offers to install the browser, which does not come with mi-os, and opens it.
+fn install_sanderling() -> bool {
+    if confirm("Sanderling yüklü değil. İnternetten indirilip yüklensin mi?") {
+        // The window stays open only if something goes wrong.
+        let line = format!(
+            r#"/c gestor install sanderling && start "" {} || pause"#,
+            sanderling()
+        );
+        return shell_open(&system("cmd.exe"), &line, "");
+    }
+    true
+}
 pub fn task_manager() -> String {
     windows()
         .join(r"Taskman\taskman.exe")
@@ -135,6 +151,8 @@ pub struct Preferences {
     pub initialized: bool,
     /// Si ya se le han anclado Rustyard y el editor del registro.
     pub has_tools: bool,
+    /// The same for the web browser.
+    pub has_browser: bool,
 }
 impl Preferences {
     pub fn load() -> Self {
@@ -183,6 +201,14 @@ impl Preferences {
                 {
                     prefs.pins.push((name.into(), target));
                 }
+            }
+        }
+        if !prefs.has_browser {
+            prefs.has_browser = true;
+            let target = sanderling();
+            let is_pinned = |pin: &(String, String)| pin.1.eq_ignore_ascii_case(&target);
+            if !prefs.pins.iter().any(is_pinned) {
+                prefs.pins.push(("Sanderling".into(), target));
             }
         }
         prefs
@@ -489,6 +515,7 @@ pub fn quick_items() -> Vec<Item> {
         Item::new("Dosya Gezgini", arke()),
         Item::new("Terminal", terminal()),
         Item::new("Rustyard", rustyard()),
+        Item::new("Sanderling", sanderling()),
         Item::new("Kayıt Defteri Düzenleyicisi", registry_editor()),
         Item::new("Ayarlar", "ms-settings:"),
         Item::new("Görev Yöneticisi", task_manager()),
@@ -736,6 +763,9 @@ pub fn launch(item: &Item) -> bool {
         || target.eq_ignore_ascii_case(&windows().join("explorer.exe").to_string_lossy())
     {
         return arke_folder("");
+    }
+    if target.eq_ignore_ascii_case(&sanderling()) && !Path::new(target).is_file() {
+        return install_sanderling();
     }
     if let Some(id) = target.strip_prefix(r"shell:AppsFolder\") {
         if id.contains('!') {
