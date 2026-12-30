@@ -4,13 +4,16 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Options {
     pub mac_bar: bool,
+    /// Where those of the taskbar were before. They are now in `options.rs`.
+    #[serde(skip_serializing)]
     pub bar: bar::Choices,
     pub grouped: bool,
     pub active_monitor: bool,
     pub minimal: bool,
     pub rounded: bool,
     pub delay: u64,
-    pub language: ui::Language,
+    /// Without one, that of the system.
+    pub language: Option<ui::Language>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -22,7 +25,7 @@ impl Default for Options {
             minimal: false,
             rounded: true,
             delay: 120,
-            language: ui::Language::Spanish,
+            language: None,
         }
     }
 }
@@ -35,6 +38,9 @@ impl Options {
             .ok()
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default()
+    }
+    pub fn language(&self) -> ui::Language {
+        self.language.unwrap_or_else(ui::Language::of_the_system)
     }
     pub fn save(&self) {
         let path = Self::path();
@@ -195,7 +201,7 @@ impl Settings {
             c.round(r(x + 12, 224, width - 24, 44), 14, 0xf0f3f8);
             c.text(
                 r(x + 22, 224, width - 90, 44),
-                self.options.language.title(),
+                ui::Language::title(self.options.language),
                 13,
                 500,
                 INK,
@@ -216,8 +222,8 @@ impl Settings {
             return false;
         }
         if self.tab == 0 && (224..268).contains(&y) {
-            self.options.language = self.options.language.next();
-            ui::set_language(self.options.language);
+            self.options.language = ui::Language::next(self.options.language);
+            ui::set_language(self.options.language());
             self.options.save();
             return true;
         }

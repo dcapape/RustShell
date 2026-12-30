@@ -1,9 +1,9 @@
 //! The Windows style taskbar: where it is, where each part goes, how it looks and its menu.
 use super::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::sync::atomic::AtomicU8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Side {
     Bottom,
     Top,
@@ -15,21 +15,21 @@ impl Side {
         matches!(self, Side::Left | Side::Right)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Search {
     Hidden,
     Icon,
     Label,
     Box,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum When {
     Never,
     Always,
     Full,
 }
-/// What the person chooses in the menu of the taskbar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What the person chooses of the taskbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Choices {
     pub side: Side,
@@ -111,6 +111,8 @@ pub enum Part {
     Hidden,
     /// An icon of the notification area.
     Tray(usize),
+    /// The layout of the keyboard.
+    Keyboard,
     Network,
     Volume,
     Clock,
@@ -134,6 +136,8 @@ impl Layout {
         (tray, more): (usize, bool),
         // How long the clock is, if it shows.
         clock: Option<i32>,
+        // Whether there are several layouts to choose from.
+        keyboard: bool,
         separate: Vec<tasks::Slot>,
         combined: Vec<tasks::Slot>,
     ) -> Self {
@@ -163,6 +167,11 @@ impl Layout {
         if o.network {
             end -= 30;
             parts.push((Part::Network, at(end, 30, 4)));
+        }
+        if keyboard {
+            let size = if vertical { 26 } else { 36 };
+            end -= size;
+            parts.push((Part::Keyboard, at(end, size, 4)));
         }
         for i in (0..tray).rev() {
             end -= 26;
@@ -280,7 +289,7 @@ impl Layout {
 
 impl App {
     pub fn choices(&self) -> Choices {
-        self.settings.options.bar
+        options::current()
     }
     pub fn bar_layout(&self) -> Layout {
         let (w, h) = screen();
@@ -308,7 +317,8 @@ impl App {
         let length = if choices.side.is_vertical() { h } else { w };
         let tray = tray::split(choices.hidden_icons);
         let clock = clock::length(choices.side.is_vertical(), choices.small);
-        Layout::new(&choices, length, tray, clock, separate, combined)
+        let keyboard = layouts::is_shown();
+        Layout::new(&choices, length, tray, clock, keyboard, separate, combined)
     }
     /// Where a panel of that size goes, beside the taskbar and as near that point of it as it
     /// can be.
@@ -498,6 +508,7 @@ impl App {
                 Part::Slot(i) => self.paint_slot(c, b, &layout, i, front, choices),
                 Part::Hidden => c.glyph(b, "\u{e70d}", 15, INK),
                 Part::Tray(i) => tray::draw(c, b, i),
+                Part::Keyboard => c.center(b, &layouts::label(), 11, 600, INK),
                 Part::Network => {
                     let color = if network::online() { INK } else { SUB };
                     c.glyph(b, network::glyph(), 17, color);
@@ -640,6 +651,7 @@ impl App {
             Part::Hidden => tray::toggle_panel(self),
             Part::Start => show_menu(self),
             Part::Search => show_search(self),
+            Part::Keyboard => layouts::next(),
             Part::Network => show_network(h),
             Part::Volume => show_volume(self),
             Part::Clock => show_calendar(self),
@@ -670,115 +682,48 @@ fn sound_badge(b: R) -> R {
     r(b.x + b.w - 15, b.y + b.h - 24, 17, 18)
 }
 
-/// The menu of the taskbar itself. The choices are kept.
+/// The menu of the taskbar itself. What can be chosen of it is in the settings of the system.
 pub unsafe fn show_context(a: &mut App) {
-    const SEARCHES: [(&str, Search); 4] = [
-        ("Gizle", Search::Hidden),
-        ("Yalnızca arama simgesi", Search::Icon),
-        ("Arama simgesi ve etiketi", Search::Label),
-        ("Arama kutusu", Search::Box),
-    ];
-    const SIDES: [(&str, Side); 4] = [
-        ("Alt", Side::Bottom),
-        ("Üst", Side::Top),
-        ("Sol", Side::Left),
-        ("Sağ", Side::Right),
-    ];
-    const COMBINE: [(&str, When); 3] = [
-        ("Asla", When::Never),
-        ("Her zaman", When::Always),
-        ("Görev çubuğu dolduğunda", When::Full),
-    ];
-    const SMALL: [(&str, When); 3] = [
-        ("Görev çubuğu dolduğunda", When::Full),
-        ("Her zaman", When::Always),
-        ("Asla", When::Never),
-    ];
-    let mut o = a.choices();
-    let item = |menu: HMENU, id: usize, label: &str, checked: bool| {
-        let state = if checked { MF_CHECKED } else { 0 };
-        AppendMenuW(menu, MF_STRING | state, id, ui::wide(label).as_ptr());
-    };
-    let submenu = |parent: HMENU, label: &str| {
-        let menu = CreatePopupMenu();
-        AppendMenuW(parent, MF_POPUP, menu as usize, ui::wide(label).as_ptr());
-        menu
-    };
+    const CLOCK: usize = 1;
+    const SHELL: usize = 2;
+    const MANAGER: usize = 3;
+    const SETTINGS: usize = 4;
+    let bar = a.bar as HWND;
     let menu = CreatePopupMenu();
-    let search = submenu(menu, "Ara");
-    for (i, (label, value)) in SEARCHES.into_iter().enumerate() {
-        item(search, 10 + i, label, o.search == value);
+    for (id, label) in [
+        (CLOCK, "Tarih ve saat ayarları"),
+        (SHELL, "RustShell ayarları"),
+        (MANAGER, "Görev Yöneticisi"),
+        (SETTINGS, "Görev çubuğu ayarları"),
+    ] {
+        AppendMenuW(menu, MF_STRING, id, ui::wide(label).as_ptr());
     }
-    let tray = submenu(menu, "Ek sistem tepsisi simgeleri");
-    item(tray, 20, "Ağ", o.network);
-    item(tray, 21, "Ses", o.volume);
-    item(tray, 22, "Gizli simgeler", o.hidden_icons);
-    let behavior = submenu(menu, "Görev çubuğu davranışları");
-    let sides = submenu(behavior, "Konum");
-    for (i, (label, value)) in SIDES.into_iter().enumerate() {
-        item(sides, 30 + i, label, o.side == value);
-    }
-    let align = submenu(behavior, "Simge hizalaması");
-    // In a vertical one, what is to the left is above.
-    let first = if o.side.is_vertical() { "Üst" } else { "Sol" };
-    item(align, 40, first, o.left);
-    item(align, 41, "Orta", !o.left);
-    let size = submenu(behavior, "Görev çubuğu boyutu");
-    item(size, 42, "Varsayılan", !o.small);
-    item(size, 43, "Küçük", o.small);
-    item(behavior, 44, "Görev çubuğunu otomatik gizle", o.hide);
-    let combine = submenu(behavior, "Düğmeleri birleştir ve etiketleri gizle");
-    for (i, (label, value)) in COMBINE.into_iter().enumerate() {
-        item(combine, 50 + i, label, o.combine == value);
-    }
-    let small = submenu(behavior, "Daha küçük uygulama simgeleri göster");
-    for (i, (label, value)) in SMALL.into_iter().enumerate() {
-        item(small, 60 + i, label, o.small_icons == value);
-    }
-    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    item(menu, 71, "Tarih ve saat ayarları", false);
-    item(menu, 72, "RustShell ayarları", false);
-    item(menu, 70, "Görev Yöneticisi", false);
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
-    SetForegroundWindow(a.bar as HWND);
+    SetForegroundWindow(bar);
     let choice = TrackPopupMenu(
         menu,
         TPM_RETURNCMD | TPM_RIGHTBUTTON,
         pt.x,
         pt.y,
         0,
-        a.bar as HWND,
+        bar,
         null(),
     ) as usize;
     DestroyMenu(menu);
     match choice {
-        10..=13 => o.search = SEARCHES[choice - 10].1,
-        20 => o.network = !o.network,
-        21 => o.volume = !o.volume,
-        22 => o.hidden_icons = !o.hidden_icons,
-        30..=33 => o.side = SIDES[choice - 30].1,
-        40 | 41 => o.left = choice == 40,
-        42 | 43 => o.small = choice == 43,
-        44 => o.hide = !o.hide,
-        50..=52 => o.combine = COMBINE[choice - 50].1,
-        60..=62 => o.small_icons = SMALL[choice - 60].1,
-        70 => return open_task_manager(a),
-        71 => {
+        CLOCK => {
             platform::shell_open("ms-settings:dateandtime", "", "");
-            return;
         }
-        72 => {
-            PostMessageW(a.bar as HWND, WM_APP + 40, 0, 0);
-            return;
+        SHELL => {
+            PostMessageW(bar, WM_APP + 40, 0, 0);
         }
-        _ => return,
+        MANAGER => open_task_manager(a),
+        SETTINGS => {
+            platform::shell_open("ms-settings:taskbar", "", "");
+        }
+        _ => (),
     }
-    clear_preview(a);
-    a.settings.options.bar = o;
-    a.settings.options.save();
-    a.update_bar_shape();
-    InvalidateRect(a.bar as HWND, null(), 0);
 }
 
 #[cfg(test)]
@@ -823,8 +768,15 @@ mod tests {
                                 let length = place.w.max(place.h);
                                 let clock = (windows != 3).then_some(length / 10);
                                 let (separate, combined) = (slots(5, windows), slots(5, 2));
-                                let layout =
-                                    Layout::new(&o, length, tray, clock, separate, combined);
+                                let layout = Layout::new(
+                                    &o,
+                                    length,
+                                    tray,
+                                    clock,
+                                    windows == 3,
+                                    separate,
+                                    combined,
+                                );
                                 let inside = r(0, 0, place.w, place.h);
                                 for (i, (part, b)) in layout.parts.iter().enumerate() {
                                     assert!(
@@ -851,8 +803,27 @@ mod tests {
             combine: When::Full,
             ..Default::default()
         };
-        assert!(Layout::new(&o, 1024, (0, false), Some(82), slots(2, 2), slots(2, 1)).labels);
-        let full = Layout::new(&o, 1024, (0, false), Some(82), slots(2, 9), slots(2, 1));
+        assert!(
+            Layout::new(
+                &o,
+                1024,
+                (0, false),
+                Some(82),
+                false,
+                slots(2, 2),
+                slots(2, 1)
+            )
+            .labels
+        );
+        let full = Layout::new(
+            &o,
+            1024,
+            (0, false),
+            Some(82),
+            false,
+            slots(2, 9),
+            slots(2, 1),
+        );
         assert!(!full.labels);
         assert_eq!(full.slots.len(), 3);
     }

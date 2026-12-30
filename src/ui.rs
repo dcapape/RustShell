@@ -2,6 +2,7 @@ use super::{en, es};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
+    ptr::null_mut,
     sync::atomic::{AtomicU8, Ordering},
 };
 
@@ -15,19 +16,48 @@ pub enum Language {
 }
 
 impl Language {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Turkish => Self::English,
-            Self::English => Self::Spanish,
-            Self::Spanish => Self::Turkish,
+    /// Without one it is that of the system, which goes before the first one.
+    pub fn next(chosen: Option<Self>) -> Option<Self> {
+        match chosen {
+            None => Some(Self::Turkish),
+            Some(Self::Turkish) => Some(Self::English),
+            Some(Self::English) => Some(Self::Spanish),
+            Some(Self::Spanish) => None,
         }
     }
+    /// The first of those the user prefers that there is here.
+    pub fn of_the_system() -> Self {
+        use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+        let (mut count, mut size) = (0, 0);
+        let list = unsafe {
+            GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, null_mut(), &mut size);
+            let mut list = vec![0; size as usize];
+            let room = list.as_mut_ptr();
+            GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, room, &mut size);
+            list
+        };
+        Self::first_of(&String::from_utf16_lossy(&list))
+    }
+    fn first_of(names: &str) -> Self {
+        let known = |name: &str| match name.split('-').next()? {
+            "tr" => Some(Self::Turkish),
+            "en" => Some(Self::English),
+            "es" => Some(Self::Spanish),
+            _ => None,
+        };
+        names.split('\0').find_map(known).unwrap_or(Self::English)
+    }
     /// For the setting that changes it, always in the language itself.
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Turkish => "Dil · Türkçe",
-            Self::English => "Language · English",
-            Self::Spanish => "Idioma · Español",
+    pub fn title(chosen: Option<Self>) -> &'static str {
+        match chosen {
+            Some(Self::Turkish) => "Dil · Türkçe",
+            Some(Self::English) => "Language · English",
+            Some(Self::Spanish) => "Idioma · Español",
+            None => match Self::of_the_system() {
+                Self::Turkish => "Dil · Sistemin dili",
+                Self::English => "Language · That of the system",
+                Self::Spanish => "Idioma · El del sistema",
+            },
         }
     }
 }
@@ -88,6 +118,13 @@ mod tests {
     use super::*;
 
     /// Every text with letters that only Turkish has must be translated.
+    #[test]
+    fn the_first_language_there_is() {
+        let of = Language::first_of;
+        assert_eq!(of("fr-FR\0es-MX\0en-US\0\0"), Language::Spanish);
+        assert_eq!(of("tr\0\0"), Language::Turkish);
+        assert_eq!(of("\0"), Language::English);
+    }
     #[test]
     fn nothing_stays_in_turkish() {
         const SOURCES: [&str; 12] = [

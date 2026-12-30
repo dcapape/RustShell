@@ -33,9 +33,11 @@ mod glass;
 mod graphics;
 mod hover;
 mod icons;
+mod layouts;
 mod media;
 mod network;
 mod night;
+mod options;
 mod platform;
 mod processes;
 mod recording;
@@ -2316,6 +2318,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         }
         WM_SETTINGCHANGE | WM_TIMECHANGE if kind == 0 => {
             clock::refresh();
+            options::refresh();
             InvalidateRect(h, null(), 0);
             DefWindowProcW(h, m, w, l)
         }
@@ -2503,7 +2506,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             if kind == 0 && w == 1 {
                 night::follow();
                 switcher::update_game_guard();
-                if network::refresh() {
+                if network::refresh() | layouts::refresh() {
                     InvalidateRect(h, null(), 0);
                 }
                 if let Some(app) = APP.get() {
@@ -2559,6 +2562,11 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             if w == 2 {
                 if let Some(app) = APP.get() {
                     if let Ok(mut a) = app.try_lock() {
+                        if options::take_change() {
+                            clear_preview(&mut a);
+                            a.update_bar_shape();
+                            InvalidateRect(a.bar as HWND, null(), 0);
+                        }
                         a.animate_dock();
                         if a.widget.mode == 1 && a.widget.hwnd != 0 {
                             static LAST_FLAKE: OnceLock<Mutex<Instant>> = OnceLock::new();
@@ -4332,7 +4340,9 @@ unsafe fn spotlight_demo(windows: bool) {
 fn main() {
     unsafe {
         platform::move_old_settings();
-        ui::set_language(settings_view::Options::load().language);
+        let kept = settings_view::Options::load();
+        ui::set_language(kept.language());
+        options::start(kept.bar);
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if std::env::args().any(|a| a == "--spotlight-demo" || a == "--windows-demo") {
             let windows = std::env::args().any(|a| a == "--windows-demo");
