@@ -25,6 +25,15 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Sınırlı erişim" => "Acceso limitado",
         "Yalnızca yerel ağ" => "Solo red local",
         "Ağ ayarları" => "Ajustes de red",
+        "Bluetooth ayarları" => "Configuración de Bluetooth",
+        "Eşleştirilmiş cihaz yok" => "No hay dispositivos emparejados",
+        "Bluetooth bağdaştırıcısı yanıt vermiyor" => "El adaptador de Bluetooth no responde",
+        "Bağlı" => "Conectado",
+        "Bağlanıyor…" => "Conectando…",
+        "Bağlantı kesiliyor…" => "Desconectando…",
+        "Cihaza bağlanılamadı. Açık ve yakında olduğundan emin olun." => {
+            "No se ha podido conectar con el dispositivo. Comprueba que está encendido y cerca."
+        }
         "Wi-Fi ayarları" => "Ajustes de Wi-Fi",
         "Alt çubuk" => "Barra de tareas",
         "Alt çubuk görünümünü seç" => "Elige el aspecto de la barra de tareas",

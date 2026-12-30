@@ -21,7 +21,7 @@ static CHANGED: AtomicBool = AtomicBool::new(false);
 
 type Value = (&'static str, &'static str);
 /// How each choice is kept, with its number.
-fn numbers(o: &Choices) -> [(Value, u32); 10] {
+fn numbers(o: &Choices) -> [(Value, u32); 11] {
     fn at<T: PartialEq>(all: &[T], value: T) -> u32 {
         all.iter().position(|one| *one == value).unwrap_or(0) as u32
     }
@@ -36,12 +36,13 @@ fn numbers(o: &Choices) -> [(Value, u32); 10] {
         ((OWN, "ShowNetwork"), o.network.into()),
         ((OWN, "ShowVolume"), o.volume.into()),
         ((OWN, "ShowHiddenIcons"), o.hidden_icons.into()),
+        ((OWN, "ShowBluetooth"), o.bluetooth.into()),
     ]
 }
 /// The choices of those numbers. Those that are missing or mean nothing are taken from `old`.
 fn choices(old: Choices, read: impl Fn(Value) -> Option<u32>) -> Choices {
     let numbers = numbers(&old).map(|(value, _)| read(value).map(|number| number as usize));
-    let [left, combine, side, small, hide, search, small_icons, network, volume, hidden_icons] =
+    let [left, combine, side, small, hide, search, small_icons, network, volume, hidden_icons, bluetooth] =
         numbers;
     let is_on = |number: Option<usize>, old: bool| number.map_or(old, |number| number != 0);
     fn one_of<T: Copy>(all: &[T], number: Option<usize>, old: T) -> T {
@@ -58,6 +59,7 @@ fn choices(old: Choices, read: impl Fn(Value) -> Option<u32>) -> Choices {
         network: is_on(network, old.network),
         volume: is_on(volume, old.volume),
         hidden_icons: is_on(hidden_icons, old.hidden_icons),
+        bluetooth: is_on(bluetooth, old.bluetooth),
     }
 }
 fn read((path, name): Value) -> Option<u32> {
@@ -135,6 +137,7 @@ mod tests {
             network: false,
             volume: false,
             hidden_icons: false,
+            bluetooth: false,
         };
         for (one, other) in [(all, Choices::default()), (Choices::default(), all)] {
             let kept = numbers(&one);

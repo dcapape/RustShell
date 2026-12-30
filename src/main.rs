@@ -23,6 +23,7 @@ use windows_sys::Win32::{
 };
 mod audio;
 mod bar;
+mod bluetooth;
 mod calendar;
 mod clock;
 mod effects;
@@ -2506,7 +2507,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             if kind == 0 && w == 1 {
                 night::follow();
                 switcher::update_game_guard();
-                if network::refresh() | layouts::refresh() {
+                if network::refresh() | layouts::refresh() | bluetooth::refresh() {
                     InvalidateRect(h, null(), 0);
                 }
                 if let Some(app) = APP.get() {

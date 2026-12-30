@@ -42,6 +42,8 @@ pub struct Choices {
     pub network: bool,
     pub volume: bool,
     pub hidden_icons: bool,
+    /// Only if there is a radio.
+    pub bluetooth: bool,
 }
 impl Default for Choices {
     fn default() -> Self {
@@ -56,6 +58,7 @@ impl Default for Choices {
             network: true,
             volume: true,
             hidden_icons: true,
+            bluetooth: true,
         }
     }
 }
@@ -113,6 +116,7 @@ pub enum Part {
     Tray(usize),
     /// The layout of the keyboard.
     Keyboard,
+    Bluetooth,
     Network,
     Volume,
     Clock,
@@ -136,8 +140,8 @@ impl Layout {
         (tray, more): (usize, bool),
         // How long the clock is, if it shows.
         clock: Option<i32>,
-        // Whether there are several layouts to choose from.
-        keyboard: bool,
+        // Whether there are several layouts to choose from, and whether there is Bluetooth.
+        (keyboard, bluetooth): (bool, bool),
         separate: Vec<tasks::Slot>,
         combined: Vec<tasks::Slot>,
     ) -> Self {
@@ -167,6 +171,10 @@ impl Layout {
         if o.network {
             end -= 30;
             parts.push((Part::Network, at(end, 30, 4)));
+        }
+        if bluetooth && o.bluetooth {
+            end -= 30;
+            parts.push((Part::Bluetooth, at(end, 30, 4)));
         }
         if keyboard {
             let size = if vertical { 26 } else { 36 };
@@ -317,8 +325,8 @@ impl App {
         let length = if choices.side.is_vertical() { h } else { w };
         let tray = tray::split(choices.hidden_icons);
         let clock = clock::length(choices.side.is_vertical(), choices.small);
-        let keyboard = layouts::is_shown();
-        Layout::new(&choices, length, tray, clock, keyboard, separate, combined)
+        let more = (layouts::is_shown(), bluetooth::is_shown());
+        Layout::new(&choices, length, tray, clock, more, separate, combined)
     }
     /// Where a panel of that size goes, beside the taskbar and as near that point of it as it
     /// can be.
@@ -519,6 +527,14 @@ impl App {
                 Part::Hidden => c.glyph(b, "\u{e70d}", 15, INK),
                 Part::Tray(i) => tray::draw(c, b, i),
                 Part::Keyboard => c.center(b, &layouts::label(), 11, 600, INK),
+                Part::Bluetooth => {
+                    let color = match bluetooth::is_on() {
+                        (true, true) => BLUE,
+                        (true, false) => INK,
+                        _ => SUB,
+                    };
+                    c.glyph(b, "\u{e702}", 17, color);
+                }
                 Part::Network => {
                     let color = if network::online() { INK } else { SUB };
                     c.glyph(b, network::glyph(), 17, color);
@@ -662,6 +678,7 @@ impl App {
             Part::Start => show_menu(self),
             Part::Search => show_search(self),
             Part::Keyboard => layouts::next(),
+            Part::Bluetooth => bluetooth::show_menu(h),
             Part::Network => show_network(h),
             Part::Volume => show_volume(self),
             Part::Clock => show_calendar(self),
@@ -814,7 +831,7 @@ mod tests {
                                     length,
                                     tray,
                                     clock,
-                                    windows == 3,
+                                    (windows == 3, windows != 0),
                                     separate,
                                     combined,
                                 );
@@ -850,7 +867,7 @@ mod tests {
                 1024,
                 (0, false),
                 Some(82),
-                false,
+                (false, false),
                 slots(2, 2),
                 slots(2, 1)
             )
@@ -861,7 +878,7 @@ mod tests {
             1024,
             (0, false),
             Some(82),
-            false,
+            (false, false),
             slots(2, 9),
             slots(2, 1),
         );
