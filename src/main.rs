@@ -35,6 +35,7 @@ mod hover;
 mod icons;
 mod media;
 mod network;
+mod night;
 mod platform;
 mod processes;
 mod recording;
@@ -2297,6 +2298,22 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             watch::refresh(h);
             0
         }
+        // The desktop covers the whole screen, whatever its size is now.
+        WM_DISPLAYCHANGE if kind == 1 => {
+            let (sw, sh) = screen();
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(h, null_mut(), 0, 0, px(sw), px(sh), flags);
+            DESKTOP_BASE.with(|slot| *slot.borrow_mut() = None);
+            InvalidateRect(h, null(), 0);
+            0
+        }
+        // If it is busy, it will notice the new size a little later.
+        WM_DISPLAYCHANGE if kind == 0 => {
+            if let Some(mut a) = APP.get().and_then(|app| app.try_lock().ok()) {
+                a.screen_changed();
+            }
+            0
+        }
         WM_SETTINGCHANGE | WM_TIMECHANGE if kind == 0 => {
             clock::refresh();
             InvalidateRect(h, null(), 0);
@@ -2484,6 +2501,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         WM_ERASEBKGND => 1,
         WM_TIMER => {
             if kind == 0 && w == 1 {
+                night::follow();
                 switcher::update_game_guard();
                 if network::refresh() {
                     InvalidateRect(h, null(), 0);

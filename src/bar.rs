@@ -338,6 +338,14 @@ impl App {
             None => sw / 2,
         }
     }
+    /// Places the taskbar again: the screen has another size, or has had it for a moment.
+    pub fn screen_changed(&mut self) {
+        if let Some((_, size)) = &mut self.bar_place {
+            *size = (0, 0);
+        }
+        self.bar_shape = (false, 0, 0);
+        self.update_bar_shape();
+    }
     /// Puts the taskbar where it was chosen, if it is not there.
     pub fn place_bar(&mut self) {
         let choices = self.choices();

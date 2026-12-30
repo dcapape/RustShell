@@ -18,6 +18,7 @@ It is the desktop of [mi-os](https://github.com/dcapape/windrost), a kernel that
 - The taskbar has a context menu like the settings of Windows: search box, tray icons, side of the screen, alignment, size, auto-hide, combined buttons and smaller icons. It also opens the task manager.
 - The desktop and its icons use the plain Windows context menu. For an icon it can also cut, copy, paste, compress to a ZIP, create a shortcut, rename (F2) and show the properties.
 - The task manager is [taskman](https://github.com/aufkrawall/taskman), which comes with mi-os, and not the one of RustShell.
+- The desktop and the taskbar follow the changes of resolution, and the taskbar turns the night light of mi-os on and off at its hours.
 - It uses the programs of mi-os, and does not ask the Internet for the location.
 
 ## Live preview
