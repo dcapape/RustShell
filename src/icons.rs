@@ -346,7 +346,7 @@ unsafe fn shortcut_icon(path: &str) -> Option<Pixels> {
     if link.GetPath(&mut buf, null_mut(), 0).is_ok() {
         let target = from_wide(&buf);
         if target.to_ascii_lowercase().ends_with(".exe") {
-            return binary_icon(&target, 0);
+            return binary_icon(&target, 0).or_else(|| own_icon(&target));
         }
     }
     None
@@ -388,7 +388,7 @@ unsafe fn own_icon(path: &str) -> Option<Pixels> {
     }
     let name = std::path::Path::new(path).file_name()?.to_str()?;
     let (glyph, color) = match name.to_ascii_lowercase().as_str() {
-        "arke.exe" => ("\u{e8b7}", 0xd89b00),
+        "arke.exe" | "explorer.exe" => ("\u{e8b7}", 0xd89b00),
         "configuracion.exe" => ("\u{e713}", 0x5b6470),
         "consola.exe" => ("\u{e756}", 0x2b2f38),
         "regedit.exe" => ("\u{e7b8}", 0x0078d7),

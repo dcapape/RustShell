@@ -25,9 +25,11 @@ pub fn system(file: &str) -> String {
         .to_string_lossy()
         .into_owned()
 }
+/// Where the package manager of mi-os installs, and where it did before.
+const GESTOR: &str = r"C:\Program Files\Gestor\";
+const OLD_GESTOR: &str = r"C:\Apps\";
 pub fn arke() -> String {
-    // Donde lo pone el gestor de mi-os.
-    r"C:\Apps\arke\arke.exe".into()
+    format!(r"{GESTOR}arke\arke.exe")
 }
 pub fn use_arke() -> bool {
     Path::new(&arke()).is_file()
@@ -48,14 +50,14 @@ pub fn rustyard() -> String {
 }
 /// The web browser, where the package manager of mi-os puts it.
 pub fn sanderling() -> String {
-    r"C:\Apps\sanderling\sanderling.exe".into()
+    format!(r"{GESTOR}sanderling\sanderling.exe")
 }
-/// Offers to install the browser, which does not come with mi-os, and opens it.
+/// Offers to install the browser, for whoever has removed it, and opens it.
 fn install_sanderling() -> bool {
     if confirm("Sanderling yüklü değil. İnternetten indirilip yüklensin mi?") {
         // The window stays open only if something goes wrong.
         let line = format!(
-            r#"/c gestor install sanderling && start "" {} || pause"#,
+            r#"/c gestor install sanderling && start "" "{}" || pause"#,
             sanderling()
         );
         return shell_open(&system("cmd.exe"), &line, "");
@@ -78,7 +80,7 @@ pub fn behind(target: &str) -> Option<PathBuf> {
     let program = match name.as_str() {
         "notepad.exe" => r"Notepad0\notepad0.exe",
         "taskmgr.exe" | "taskman.exe" => r"Taskman\taskman.exe",
-        "rustyard.exe" => r"Rustyard\rustyard.exe",
+        "rustyard.exe" => r"C:\Program Files\Rustyard\rustyard.exe",
         _ => return None,
     };
     Some(windows().join(program))
@@ -185,6 +187,13 @@ impl Preferences {
                 {
                     prefs.pins.push((title, p.to_string_lossy().to_string()))
                 }
+            }
+        }
+        // Pinned when the package manager installed somewhere else.
+        for (_, target) in &mut prefs.pins {
+            let start = target.get(..OLD_GESTOR.len());
+            if start.is_some_and(|start| start.eq_ignore_ascii_case(OLD_GESTOR)) {
+                target.replace_range(..OLD_GESTOR.len(), GESTOR);
             }
         }
         // Aparte, para que salgan también a quien ya usaba el escritorio.
@@ -532,8 +541,8 @@ pub fn quick_items() -> Vec<Item> {
     items.retain(|it| it.target.starts_with("ms-settings:") || Path::new(&it.target).exists());
     items
 }
-/// Los programas con ventanas que ha instalado el gestor de mi-os, que no les hace accesos
-/// directos: cada uno está en su carpeta de `C:\Apps`.
+/// The programs with windows that the package manager of mi-os has installed, each one in its folder.
+/// The ones from before it made shortcuts have none.
 fn installed_apps() -> Vec<Item> {
     let has_windows = |path: &Path| {
         use std::io::Read;
@@ -555,7 +564,7 @@ fn installed_apps() -> Vec<Item> {
         header.and_then(|at| long(at + 0x5C)).map(|v| v as u16) == Some(WINDOWS)
     };
     let mut apps = Vec::new();
-    for folder in fs::read_dir(r"C:\Apps").into_iter().flatten().flatten() {
+    for folder in fs::read_dir(GESTOR).into_iter().flatten().flatten() {
         if folder.file_name() == "bin" {
             continue;
         }
@@ -646,7 +655,7 @@ pub fn app_catalog() -> Vec<Item> {
                 let key = fold(&name);
                 if matches!(
                     key.as_str(),
-                    "file explorer" | "dosya gezgini" | "windows explorer"
+                    "file explorer" | "dosya gezgini" | "windows explorer" | "arke"
                 ) {
                     continue;
                 }
@@ -656,7 +665,8 @@ pub fn app_catalog() -> Vec<Item> {
             }
         }
     }
-    apps.extend(installed_apps());
+    let installed = installed_apps().into_iter();
+    apps.extend(installed.filter(|app| names.insert(fold(&app.name))));
     apps.sort_by_key(|it| fold(&it.name));
     apps.dedup_by(|a, b| a.target == b.target);
     apps
@@ -670,10 +680,11 @@ pub fn results(query: &str, apps: &[Item], desktop: &[Item], quick: &[Item]) -> 
     let mut seen = HashSet::new();
     for a in quick.iter().chain(apps).chain(desktop) {
         let n = fold(&a.name);
-        let english_name = fold(&ui::tr(&a.name));
+        let shown_name = fold(&ui::tr(&a.name));
         if (q.split_whitespace().all(|word| n.contains(word))
-            || q.split_whitespace().all(|word| english_name.contains(word)))
-            && seen.insert(n.clone())
+            || q.split_whitespace().all(|word| shown_name.contains(word)))
+            // A shortcut has the name that is shown.
+            && seen.insert(shown_name)
         {
             let rank = if n == q {
                 0
