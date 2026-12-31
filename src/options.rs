@@ -1,4 +1,4 @@
-//! What is chosen for the taskbar. It is in the registry, where the settings window of mi-os changes
+//! What is chosen for the taskbar. It is in the registry, where the settings window of windrost changes
 //! it: the alignment and the grouping under the names of Windows, and the rest under our own.
 use super::*;
 use bar::{Choices, Search, Side, When};

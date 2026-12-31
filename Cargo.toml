@@ -33,5 +33,5 @@ zip = { version = "4", default-features = false, features = ["deflate-flate2-zli
 [profile.release]
 strip = true
 
-# Se compila en una carpeta de mi-os, que tiene la suya.
+# Se compila en una carpeta de windrost, que tiene la suya.
 [workspace]

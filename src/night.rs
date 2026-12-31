@@ -1,4 +1,4 @@
-//! The night light of mi-os, which turns on and off at the chosen hours. The system knows how; it
+//! The night light of windrost, which turns on and off at the chosen hours. The system knows how; it
 //! only needs someone who is always there to ask it to look at the clock.
 use super::*;
 use std::sync::atomic::{AtomicU32, Ordering};

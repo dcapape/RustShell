@@ -11,7 +11,7 @@ RustShell provides an alternative taskbar, Dock, app search, and window switcher
 
 ## This fork
 
-It is the desktop of [mi-os](https://github.com/dcapape/windrost), a kernel that runs Windows programs. The changes are in the `mi-os` branch; `main` is the original, by [Alttrest](https://github.com/Alttrest/RustShell).
+It is the desktop of [windrost](https://github.com/dcapape/windrost), a kernel that runs Windows programs. The changes are in the `mi-os` branch; `main` is the original, by [Alttrest](https://github.com/Alttrest/RustShell).
 
 - Languages in their own files: `src/en.rs` and `src/es.rs`. The original text is Turkish. Spanish is the default, and Settings changes it. To add another, copy `src/es.rs` and add it to `Language` in `src/ui.rs`; a test checks that no text is left out.
 - Windows+X, or the right button on Start, opens a menu with the system, the network, the terminal (also as administrator), the task manager, the settings, the files, the search and turning the computer off.
@@ -19,9 +19,9 @@ It is the desktop of [mi-os](https://github.com/dcapape/windrost), a kernel that
 - What is under the pointer is highlighted in the taskbar, the desktop, Start and the search panel.
 - The taskbar has a context menu like the settings of Windows: search box, tray icons, side of the screen, alignment, size, auto-hide, combined buttons and smaller icons. It also opens the task manager.
 - The desktop and its icons use the plain Windows context menu. For an icon it can also cut, copy, paste, compress to a ZIP, create a shortcut, rename (F2) and show the properties.
-- The task manager is [taskman](https://github.com/aufkrawall/taskman), which comes with mi-os, and not the one of RustShell.
-- The desktop and the taskbar follow the changes of resolution, and the taskbar turns the night light of mi-os on and off at its hours.
-- It uses the programs of mi-os, and does not ask the Internet for the location.
+- The task manager is [taskman](https://github.com/aufkrawall/taskman), which comes with windrost, and not the one of RustShell.
+- The desktop and the taskbar follow the changes of resolution, and the taskbar turns the night light of windrost on and off at its hours.
+- It uses the programs of windrost, and does not ask the Internet for the location.
 
 ## Live preview
 
@@ -53,7 +53,7 @@ This live demo shows the internet status icon in the Windows taskbar. Select it 
 | Start | Pinned apps, search, and Now playing media controls |
 | Sound | Output volume, mute, and per-app volume |
 | Network | Internet status in the Windows taskbar, with shortcuts to Windows network and Wi-Fi settings |
-| Bluetooth | The paired devices, from the Windows taskbar, if there is a radio. In mi-os, also turning it on and off, and connecting them |
+| Bluetooth | The paired devices, from the Windows taskbar, if there is a radio. In windrost, also turning it on and off, and connecting them |
 | Screen capture | Screenshot selection and recording tools |
 | Calendar and weather | Windows local time and location-based weather |
 | Language | Spanish by default, with English and Turkish available in Settings |

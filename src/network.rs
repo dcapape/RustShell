@@ -47,7 +47,7 @@ fn profile(p: ConnectionProfile) -> Status {
         bars,
     }
 }
-/// What the older functions of Windows say, where there are no connection profiles, as in mi-os: only
+/// What the older functions of Windows say, where there are no connection profiles, as in windrost: only
 /// whether there is a way out.
 fn way_out() -> Status {
     use windows_sys::Win32::Networking::WinInet::InternetGetConnectedState;

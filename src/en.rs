@@ -207,7 +207,7 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Sanderling yüklü değil. İnternetten indirilip yüklensin mi?" => {
             "Sanderling, the web browser, is not installed. Download it from the Internet and install it?"
         }
-        "Bu ayarlar mi-os'ta henüz yok." => "mi-os does not have these settings yet.",
+        "Bu ayarlar windrost'ta henüz yok." => "windrost does not have these settings yet.",
         "Yeni klasör" => "New folder",
         "Kişiselleştir" => "Personalize",
         "Oto" => "Auto",
