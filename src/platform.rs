@@ -745,7 +745,9 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
     if path.trim().is_empty() {
         return false;
     }
-    if path.starts_with("ms-settings:") {
+    // The system knows who has the page of the updates.
+    let is_updates = path.starts_with("ms-settings:windowsupdate");
+    if path.starts_with("ms-settings:") && !is_updates {
         if !open_settings(path) {
             message("Bu ayarlar windrost'ta henüz yok.");
         }
