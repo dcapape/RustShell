@@ -1,9 +1,12 @@
-//! What is chosen of the desktop and of Start. It is in the registry, where the settings window of
-//! windrost changes it: what Windows has too, under its names, and the rest under our own.
+//! What is chosen of the desktop and of Start. It is in the registry, where the settings window changes
+//! it: what Windows has too, under its names and with its numbers, and the rest under our own. What is
+//! in neither place comes from the file of the preferences.
 use super::*;
 use std::sync::atomic::AtomicBool;
 
 const WINDOWS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+/// Where Windows keeps how the desktop is shown.
+const VIEW: &str = r"Software\Microsoft\Windows\Shell\Bags\1\Desktop";
 const DESKTOP: &str = r"Software\RustShell\Desktop";
 const START: &str = r"Software\RustShell\Start";
 
@@ -22,11 +25,30 @@ pub struct Shown {
 static LAST: Mutex<Option<Shown>> = Mutex::new(None);
 static CHANGED: AtomicBool = AtomicBool::new(false);
 
+/// How big the icons of each size are in Windows.
+const SIZES: [u32; 3] = [32, 48, 96];
+/// The size that is most like that one: in Windows there are more.
+fn size_of_icons(pixels: u32) -> u8 {
+    match pixels {
+        ..40 => 0,
+        40..72 => 1,
+        _ => 2,
+    }
+}
+/// `old`, with what an earlier version kept under our own names.
+fn before(old: Shown, read: impl Fn(Value) -> Option<u32>) -> Shown {
+    let size = read((DESKTOP, "IconSize")).filter(|size| *size <= 2);
+    Shown {
+        size: size.map_or(old.size, |size| size as u8),
+        ..old
+    }
+}
+
 fn numbers(o: &Shown) -> [(Value, u32); 5] {
     [
         ((WINDOWS, "HideIcons"), (!o.icons).into()),
         ((WINDOWS, "HideFileExt"), (!o.extensions).into()),
-        ((DESKTOP, "IconSize"), o.size.into()),
+        ((VIEW, "IconSize"), SIZES[o.size.min(2) as usize]),
         ((DESKTOP, "Sort"), o.sort.into()),
         ((START, "ShowPlaying"), o.playing.into()),
     ]
@@ -41,7 +63,7 @@ fn choices(old: Shown, read: impl Fn(Value) -> Option<u32>) -> Shown {
     Shown {
         icons: icons.map_or(old.icons, |number| number == 0),
         extensions: extensions.map_or(old.extensions, |number| number == 0),
-        size: one_of_three(size, old.size),
+        size: size.map_or(old.size, size_of_icons),
         sort: one_of_three(sort, old.sort),
         playing: playing.map_or(old.playing, |number| number != 0),
     }
@@ -77,7 +99,8 @@ pub fn playing() -> bool {
 /// Reads them for the first time. Those that are not in the registry come from the file, and are kept
 /// so that the settings window shows them.
 pub fn start(prefs: &mut Preferences) {
-    let new = choices(of(prefs, true), options::read);
+    let old = before(of(prefs, true), options::read);
+    let new = choices(old, options::read);
     for (value, number) in numbers(&new) {
         if options::read(value).is_none() {
             options::write(value, number);
@@ -151,5 +174,15 @@ mod tests {
         }
         let strange = |(path, _): Value| (path == DESKTOP).then_some(7);
         assert_eq!(choices(one, strange), one);
+    }
+    #[test]
+    fn the_sizes_are_those_of_windows() {
+        let one = of(&Preferences::default(), true);
+        for (pixels, size) in [(16, 0), (32, 0), (48, 1), (64, 1), (96, 2), (256, 2)] {
+            let read = |value: Value| (value == (VIEW, "IconSize")).then_some(pixels);
+            assert_eq!(choices(one, read).size, size, "{pixels}");
+        }
+        let old = |value: Value| (value == (DESKTOP, "IconSize")).then_some(2);
+        assert_eq!(before(one, old).size, 2);
     }
 }

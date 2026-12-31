@@ -1,5 +1,6 @@
 //! What is behind the icons: a picture, a color or several pictures that take turns. Windows keeps it
-//! in the registry; what is ours is the folder of the pictures that take turns.
+//! in the registry; what is ours is the folder of the pictures that take turns, which Windows does not
+//! keep as text.
 use super::*;
 use image::{imageops::FilterType, RgbaImage};
 use std::sync::atomic::AtomicBool;
@@ -10,6 +11,7 @@ const KIND: (&str, &str) = (
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers",
     "BackgroundType",
 );
+const TURNS: &str = r"Control Panel\Personalization\Desktop Slideshow";
 const OWN: &str = r"Software\RustShell\Background";
 /// That of the desktop when none has been chosen.
 const COLOR: u32 = 0x253956;
@@ -243,11 +245,14 @@ fn slides() -> Option<Slides> {
         return None;
     }
     let folder = options::text((OWN, "Folder")).filter(|folder| !folder.is_empty())?;
-    let seconds = options::read((OWN, "Interval")).unwrap_or(1800);
+    // Windows writes it in milliseconds.
+    let seconds = options::read((TURNS, "Interval")).map(|interval| interval / 1000);
+    let seconds = seconds.or_else(|| options::read((OWN, "Interval")));
+    let shuffles = options::read((TURNS, "Shuffle")).or_else(|| options::read((OWN, "Shuffle")));
     Some(Slides {
         folder: folder.into(),
-        every: Duration::from_secs(seconds.max(10).into()),
-        shuffles: options::read((OWN, "Shuffle")).is_some_and(|value| value != 0),
+        every: Duration::from_secs(seconds.unwrap_or(1800).max(10).into()),
+        shuffles: shuffles.is_some_and(|value| value != 0),
     })
 }
 fn is_picture(file: &Path) -> bool {
