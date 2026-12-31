@@ -246,6 +246,8 @@ pub const PARTS: &[(&str, &str)] = &[
         " could not be opened. It may have moved.",
     ),
     (" · eski", " · outdated"),
+    ("Çalıştır: ", "Run: "),
+    ("Bulunamadı: ", "Not found: "),
     ("Geri · ", "Countdown · "),
     ("Çekim başlıyor · ", "Capture starts · "),
     (" İptal", " Cancel"),

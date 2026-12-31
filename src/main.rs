@@ -1484,8 +1484,10 @@ unsafe extern "system" fn keyboard_hook(code: i32, w: WPARAM, l: LPARAM) -> LRES
                 PostMessageW(bar, WM_APP + 22, 0, 0);
                 return 1;
             }
-            if key.vkCode == 0x58 && WIN_DOWN.load(Ordering::Relaxed) {
-                PostMessageW(bar, WM_APP + 33, 0, 0);
+            // Windows+X and Windows+R.
+            if (key.vkCode == 0x58 || key.vkCode == 0x52) && WIN_DOWN.load(Ordering::Relaxed) {
+                let message = if key.vkCode == 0x58 { 33 } else { 34 };
+                PostMessageW(bar, WM_APP + message, 0, 0);
                 return 1;
             }
             if key.vkCode == VK_ESCAPE as u32
@@ -2393,6 +2395,14 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         }
         m if m == WM_APP + 33 && kind == 0 => {
             bar::show_quick_menu(h);
+            0
+        }
+        m if m == WM_APP + 34 && kind == 0 => {
+            if let Some(app) = APP.get() {
+                if let Ok(mut a) = app.try_lock() {
+                    show_search(&mut a);
+                }
+            }
             0
         }
         m if m == WM_APP + 26 && kind == 0 => {

@@ -15,6 +15,7 @@ It is the desktop of [mi-os](https://github.com/dcapape/windrost), a kernel that
 
 - Languages in their own files: `src/en.rs` and `src/es.rs`. The original text is Turkish. Spanish is the default, and Settings changes it. To add another, copy `src/es.rs` and add it to `Language` in `src/ui.rs`; a test checks that no text is left out.
 - Windows+X, or the right button on Start, opens a menu with the system, the network, the terminal (also as administrator), the task manager, the settings, the files, the search and turning the computer off.
+- Windows+R opens the search panel. What is not found there is run as it is written, with its arguments.
 - What is under the pointer is highlighted in the taskbar, the desktop, Start and the search panel.
 - The taskbar has a context menu like the settings of Windows: search box, tray icons, side of the screen, alignment, size, auto-hide, combined buttons and smaller icons. It also opens the task manager.
 - The desktop and its icons use the plain Windows context menu. For an icon it can also cut, copy, paste, compress to a ZIP, create a shortcut, rename (F2) and show the properties.

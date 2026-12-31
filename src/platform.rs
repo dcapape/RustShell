@@ -671,6 +671,9 @@ pub fn app_catalog() -> Vec<Item> {
     apps.dedup_by(|a, b| a.target == b.target);
     apps
 }
+/// In front of what is run as it was written.
+const RUN: &str = "run:";
+/// What matches a search. If nothing does, it can be run as in the Run window of Windows.
 pub fn results(query: &str, apps: &[Item], desktop: &[Item], quick: &[Item]) -> Vec<Item> {
     if query.is_empty() {
         return apps.to_vec();
@@ -695,6 +698,11 @@ pub fn results(query: &str, apps: &[Item], desktop: &[Item], quick: &[Item]) -> 
             };
             found.push((rank, n, a.clone()))
         }
+    }
+    let line = query.trim();
+    if found.is_empty() && !line.is_empty() {
+        let run = Item::new(&format!("Çalıştır: {line}"), format!("{RUN}{line}"));
+        return vec![run];
     }
     found.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     found.into_iter().map(|v| v.2).collect()
@@ -763,6 +771,9 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
 }
 pub fn launch(item: &Item) -> bool {
     let target = &item.target;
+    if let Some(line) = target.strip_prefix(RUN) {
+        return run_input(line);
+    }
     if is_bin(target) {
         return open_bin();
     }
@@ -834,10 +845,13 @@ pub fn launch_background(item: Item) {
     std::thread::spawn(move || {
         let _co = Com::init();
         if !launch(&item) {
-            message(&format!(
-                "{} açılamadı. Uygulama veya dosya taşınmış olabilir.",
-                item.name
-            ));
+            message(&match item.target.strip_prefix(RUN) {
+                Some(line) => format!("Bulunamadı: {line}"),
+                None => format!(
+                    "{} açılamadı. Uygulama veya dosya taşınmış olabilir.",
+                    item.name
+                ),
+            });
         }
     });
 }
@@ -914,6 +928,18 @@ pub fn confirm(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_is_not_found_is_run() {
+        let apps = [Item::new("Notepad0", "x")];
+        let targets = |query: &str| {
+            let found = results(query, &apps, &[], &[]);
+            found.into_iter().map(|it| it.target).collect::<Vec<_>>()
+        };
+        assert_eq!(targets("note"), ["x"]);
+        assert_eq!(targets(" services.msc "), ["run:services.msc"]);
+        assert_eq!(targets("cmd /k ver"), ["run:cmd /k ver"]);
+        assert!(targets("  ").len() <= 1);
+    }
     #[test]
     fn search_turkish() {
         assert_eq!(fold("İNDİRİLENLER ı I"), "indirilenler i i");
