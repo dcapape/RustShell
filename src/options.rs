@@ -4,7 +4,8 @@ use super::*;
 use bar::{Choices, Search, Side, When};
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::System::Registry::{
-    RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD,
+    RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ,
 };
 
 const WINDOWS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
@@ -62,7 +63,7 @@ fn choices(old: Choices, read: impl Fn(Value) -> Option<u32>) -> Choices {
         bluetooth: is_on(bluetooth, old.bluetooth),
     }
 }
-fn read((path, name): Value) -> Option<u32> {
+pub fn read((path, name): Value) -> Option<u32> {
     let (mut number, mut size) = (0u32, 4u32);
     let status = unsafe {
         RegGetValueW(
@@ -77,7 +78,7 @@ fn read((path, name): Value) -> Option<u32> {
     };
     (status == 0).then_some(number)
 }
-fn write((path, name): Value, number: u32) {
+pub fn write((path, name): Value, number: u32) {
     unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -86,6 +87,36 @@ fn write((path, name): Value, number: u32) {
             REG_DWORD,
             (&raw const number).cast(),
             4,
+        );
+    }
+}
+pub fn text((path, name): (&str, &str)) -> Option<String> {
+    // The longest path there can be.
+    let mut buffer = vec![0u16; 32768];
+    let mut size = buffer.len() as u32 * 2;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            ui::wide(path).as_ptr(),
+            ui::wide(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    (status == 0).then(|| from_wide(&buffer))
+}
+pub fn write_text((path, name): (&str, &str), text: &str) {
+    let text = wide(text);
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            ui::wide(path).as_ptr(),
+            ui::wide(name).as_ptr(),
+            REG_SZ,
+            text.as_ptr().cast(),
+            text.len() as u32 * 2,
         );
     }
 }

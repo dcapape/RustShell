@@ -21,7 +21,9 @@ use windows_sys::Win32::{
     },
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
+mod appearance;
 mod audio;
+mod background;
 mod bar;
 mod bluetooth;
 mod calendar;
@@ -44,6 +46,7 @@ mod processes;
 mod recording;
 mod rename;
 mod settings_view;
+mod shown;
 mod snipping;
 mod switcher;
 mod tasks;
@@ -167,6 +170,8 @@ struct App {
     pins: Vec<Item>,
     desktop: Vec<Item>,
     wallpaper: Option<Pixels>,
+    /// What there is where the wallpaper does not reach.
+    back_color: u32,
     sound: audio::Audio,
     sessions: Vec<audio::Session>,
     media: media::Track,
@@ -216,6 +221,9 @@ impl App {
                 *target = arke();
             }
         }
+        shown::start(&mut prefs);
+        // The pointers that are chosen, which the session starts without.
+        unsafe { SystemParametersInfoW(SPI_SETCURSORS, 0, null_mut(), 0) };
         let catalog = app_catalog();
         let mut desktop = read_desktop(prefs.show_ext);
         sort_desktop(&mut desktop, prefs.desktop_sort);
@@ -229,7 +237,9 @@ impl App {
                 pins.push(firefox.clone());
             }
         }
-        let (w, h) = screen();
+        let background = background::first(&prefs.background);
+        // It may have chosen the accent.
+        appearance::refresh();
         Self {
             fullscreen_fit: None,
             settings: settings_view::Settings::new(),
@@ -257,7 +267,8 @@ impl App {
             cache: icons::Cache::new(),
             catalog,
             desktop,
-            wallpaper: wallpaper(px(w), px(h), &prefs.background),
+            wallpaper: background.picture,
+            back_color: background.color,
             prefs,
             tasks: tasks::scan(&[]),
             pins,
@@ -474,6 +485,8 @@ impl App {
     }
     fn paint(&mut self, kind: isize, w: i32, h: i32) -> Surface {
         let mut c = Surface::new(px(w), px(h)).unwrap();
+        // The desktop, the snip, the switcher and the widget have colors of their own.
+        c.themed = !matches!(kind, 1 | 4 | 7 | 11 | 15);
         match kind {
             1 => self.paint_desktop(&mut c, w, h),
             tray::PANEL | tray::TIP | tray::BALLOON => self.paint_tray(&mut c, kind, w, h),
@@ -823,6 +836,9 @@ impl App {
             .as_ref()
             .map(|v| v.bytes.as_ptr() as usize)
             .hash(&mut hash);
+        self.back_color.hash(&mut hash);
+        let chosen_color = appearance::own_accent().unwrap_or(0x4077bd);
+        chosen_color.hash(&mut hash);
         self.selection.hash(&mut hash);
         self.selected.hash(&mut hash);
         let hot = spots.iter().position(|b| self.is_hot(self.desk, *b));
@@ -835,7 +851,7 @@ impl App {
             let mut slot = slot.borrow_mut();
             if slot.as_ref().is_none_or(|(old, _)| *old != key) {
                 if let Some(mut base) = Surface::new(px(w), px(h)) {
-                    base.fill(r(0, 0, w, h), 0x253956);
+                    base.fill(r(0, 0, w, h), self.back_color);
                     if let Some(ref img) = self.wallpaper {
                         base.backdrop(img);
                     }
@@ -844,7 +860,7 @@ impl App {
                             continue;
                         }
                         if self.selected.contains(&i) || self.selection == Some(i) {
-                            base.round(*b, 6, 0x4077bd);
+                            base.round(*b, 6, chosen_color);
                         }
                         if hot == Some(i) {
                             base.blend_round(*b, 6, WHITE, 16);
@@ -856,13 +872,13 @@ impl App {
                             &it.icon,
                             &it.name,
                         );
-                        base.center(
-                            r(b.x + 2, b.y + size + 14, b.w - 4, 30),
-                            &it.name,
-                            12,
-                            400,
-                            WHITE,
-                        );
+                        let label = r(b.x + 2, b.y + size + 14, b.w - 4, 30);
+                        // White is not seen on a light picture without something dark around.
+                        for (x, y) in [(-1, 0), (1, 0), (0, -1), (0, 1), (1, 1)] {
+                            let shadow = r(label.x + x, label.y + y, label.w, label.h);
+                            base.center(shadow, &it.name, 12, 400, 0x202020);
+                        }
+                        base.center(label, &it.name, 12, 400, WHITE);
                     }
                     *slot = Some((key, base));
                     self.effects.partial = false;
@@ -886,7 +902,7 @@ impl App {
                     }
                 }
             } else {
-                c.fill(r(0, 0, w, h), 0x253956);
+                c.fill(r(0, 0, w, h), self.back_color);
             }
         });
         self.effects.draw_falling(c, &self.weather, w, h);
@@ -900,7 +916,7 @@ impl App {
                 for &i in &self.selected {
                     if let (Some(b), Some(it)) = (spots.get(i), self.desktop.get(i)) {
                         let ghost = r(b.x + x1 - x0, b.y + y1 - y0, b.w, b.h);
-                        c.round(ghost, 6, 0x4077bd);
+                        c.round(ghost, 6, chosen_color);
                         self.cache.draw(
                             c,
                             r(ghost.x, ghost.y + 5, ghost.w, 50),
@@ -961,7 +977,12 @@ impl App {
         );
         if self.search.is_empty() {
             c.text(r(28, 112, 300, 30), "Sabitlenenler", 15, 600, INK);
-            let pinned = self.pins.iter().take(12).cloned().collect::<Vec<_>>();
+            let pinned = self
+                .pins
+                .iter()
+                .take(self.shown_pins())
+                .cloned()
+                .collect::<Vec<_>>();
             for (i, it) in pinned.iter().enumerate() {
                 let x = 22 + (i % 5) as i32 * 114;
                 let y = 150 + (i / 5) as i32 * 100;
@@ -971,52 +992,16 @@ impl App {
                     .draw(c, r(x + 27, y + 7, 46, 45), 38, &it.icon, &it.name);
                 c.center(r(x + 6, y + 55, 94, 22), &it.name, 11, 400, INK);
             }
+            let is_playing = shown::playing();
             c.text(
-                r(28, 451, 450, 30),
+                r(28, if is_playing { 451 } else { 549 }, 450, 28),
                 "Tüm uygulamalar için aramaya yaz",
                 13,
                 400,
                 SUB,
             );
-            c.round(r(22, 488, w - 44, 112), 25, WHITE);
-            c.round(r(35, 497, 92, 92), 46, 0x22252c);
-            for size in [84, 72, 60, 48] {
-                c.round(
-                    r(81 - size / 2, 543 - size / 2, size, size),
-                    size / 2,
-                    if size % 24 == 0 { 0x30343c } else { 0x292d35 },
-                );
-            }
-            if let Some(ref cover) = self.media.cover {
-                c.bitmap(r(59, 521, 44, 44), cover);
-            } else {
-                c.glyph(r(59, 521, 44, 44), "\u{e189}", 22, WHITE);
-            }
-            c.text(r(138, 510, w - 310, 26), "Şimdi çalıyor", 15, 600, INK);
-            c.text(
-                r(138, 538, w - 310, 30),
-                if self.media.title.is_empty() {
-                    "Medya oturumu yok"
-                } else {
-                    &self.media.title
-                },
-                12,
-                400,
-                SUB,
-            );
-            for (i, g) in [
-                "\u{e892}",
-                if self.media.playing {
-                    "\u{e769}"
-                } else {
-                    "\u{e768}"
-                },
-                "\u{e893}",
-            ]
-            .iter()
-            .enumerate()
-            {
-                c.glyph(r(w - 160 + i as i32 * 44, 516, 38, 45), g, 20, INK);
+            if is_playing {
+                self.paint_playing(c, w);
             }
         } else {
             let results =
@@ -1053,7 +1038,7 @@ impl App {
                 } else if i == 1 {
                     c.glyph(r(w - 52, 16, 34, 34), "", 17, INK);
                 } else if self.search.is_empty() {
-                    let n = self.pins.len().min(12);
+                    let n = self.shown_pins();
                     if i < 2 + n {
                         let it = &self.pins[i - 2];
                         let x = 22 + ((i - 2) % 5) as i32 * 114;
@@ -1061,10 +1046,10 @@ impl App {
                         self.cache
                             .draw(c, r(x + 27, y + 7, 46, 45), 38, &it.icon, &it.name);
                         c.center(r(x + 6, y + 55, 94, 22), &it.name, 11, 400, INK);
-                    } else if i == 2 + n + 3 {
+                    } else if i == 2 + n + Self::playing_parts() {
                         c.glyph(r(b.x + 6, b.y + 4, 28, 28), "\u{e7e8}", 16, INK);
                         c.text(r(b.x + 30, b.y + 6, 48, 24), "Güç", 12, 500, INK);
-                    } else if i < 2 + n + 3 {
+                    } else if i < 2 + n + Self::playing_parts() {
                         let g = [
                             "\u{e892}",
                             if self.media.playing {
@@ -1213,9 +1198,64 @@ impl App {
             );
         }
     }
+    /// How many of the pinned ones fit in Start.
+    fn shown_pins(&self) -> usize {
+        self.pins.len().min(if shown::playing() { 12 } else { 20 })
+    }
+    /// How many buttons what is playing has.
+    fn playing_parts() -> usize {
+        if shown::playing() {
+            3
+        } else {
+            0
+        }
+    }
+    /// What is playing, in Start.
+    fn paint_playing(&self, c: &mut Surface, w: i32) {
+        c.round(r(22, 488, w - 44, 112), 25, WHITE);
+        c.round(r(35, 497, 92, 92), 46, 0x22252c);
+        for size in [84, 72, 60, 48] {
+            c.round(
+                r(81 - size / 2, 543 - size / 2, size, size),
+                size / 2,
+                if size % 24 == 0 { 0x30343c } else { 0x292d35 },
+            );
+        }
+        if let Some(ref cover) = self.media.cover {
+            c.bitmap(r(59, 521, 44, 44), cover);
+        } else {
+            c.glyph(r(59, 521, 44, 44), "\u{e189}", 22, WHITE);
+        }
+        c.text(r(138, 510, w - 310, 26), "Şimdi çalıyor", 15, 600, INK);
+        c.text(
+            r(138, 538, w - 310, 30),
+            if self.media.title.is_empty() {
+                "Medya oturumu yok"
+            } else {
+                &self.media.title
+            },
+            12,
+            400,
+            SUB,
+        );
+        for (i, g) in [
+            "\u{e892}",
+            if self.media.playing {
+                "\u{e769}"
+            } else {
+                "\u{e768}"
+            },
+            "\u{e893}",
+        ]
+        .iter()
+        .enumerate()
+        {
+            c.glyph(r(w - 160 + i as i32 * 44, 516, 38, 45), g, 20, INK);
+        }
+    }
     fn menu_count(&self) -> usize {
         if self.search.is_empty() {
-            2 + self.pins.len().min(12) + 4
+            2 + self.shown_pins() + Self::playing_parts() + 1
         } else {
             3 + platform::results(&self.search, &self.catalog, &self.desktop, &quick_items())
                 .len()
@@ -1233,7 +1273,7 @@ impl App {
             return Some(r(w - 96, 594, 76, 36));
         }
         let n = if self.search.is_empty() {
-            self.pins.len().min(12)
+            self.shown_pins()
         } else {
             0
         };
@@ -1246,7 +1286,7 @@ impl App {
                     90,
                 ));
             }
-            if i < 2 + n + 3 {
+            if i < 2 + n + Self::playing_parts() {
                 return Some(r(w - 160 + (i - 2 - n) as i32 * 44, 516, 38, 45));
             }
         } else if i < self.menu_count() {
@@ -1738,6 +1778,45 @@ unsafe fn rename_icon(a: &App, h: HWND, i: usize) {
         rename::start(h, item, r(b.x, top, b.w, 22));
     }
 }
+/// Whether what is behind the icons may be another one.
+static BACKGROUND_CHANGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// Shows what has been chosen in the settings window since the last time.
+unsafe fn show_changes(a: &mut App) {
+    let mut is_other = false;
+    if let Some(background) = background::take_change() {
+        a.wallpaper = background.picture;
+        a.back_color = background.color;
+        let App {
+            switch_state,
+            wallpaper,
+            ..
+        } = &mut *a;
+        switch_state.set_wall(wallpaper.as_ref());
+        // The new one may be in the same place of the memory.
+        DESKTOP_BASE.with(|slot| *slot.borrow_mut() = None);
+        is_other = true;
+    }
+    if shown::take_change(&mut a.prefs) {
+        reload_desktop(a);
+        is_other = true;
+    }
+    if appearance::take_change() {
+        is_other = true;
+        // All of ours: the taskbar, Start and the panels that are open.
+        EnumThreadWindows(GetCurrentThreadId(), Some(repaint), 0);
+    }
+    if is_other {
+        a.effects.clear_frame();
+        for window in [a.desk, a.menu].into_iter().filter(|window| *window != 0) {
+            InvalidateRect(window as HWND, null(), 0);
+        }
+    }
+}
+unsafe extern "system" fn repaint(window: HWND, _: LPARAM) -> i32 {
+    InvalidateRect(window, null(), 0);
+    1
+}
 /// Reads the desktop again, with the same icons selected. Returns whether something changed.
 fn reload_desktop(a: &mut App) -> bool {
     let selected: Vec<_> = a
@@ -1958,6 +2037,9 @@ unsafe fn desktop_context(a: &mut App, h: HWND, hit: Option<usize>) {
     if hit.is_none() {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, 4, ui::wide("Tümünü seç").as_ptr());
+        if background::has_slides() {
+            AppendMenuW(menu, MF_STRING, 33, ui::wide("Sonraki arka plan").as_ptr());
+        }
     }
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
@@ -2047,6 +2129,7 @@ unsafe fn desktop_context(a: &mut App, h: HWND, hit: Option<usize>) {
             }
         }
         15 => show_weather_settings(a),
+        33 => background::next_slide(&a.prefs.background),
         16 => {
             if let Some(i) = hit {
                 rename_icon(a, h, i);
@@ -2073,16 +2156,19 @@ unsafe fn desktop_context(a: &mut App, h: HWND, hit: Option<usize>) {
             a.prefs.small = cmd == 13;
             a.prefs.large_desktop_icons = cmd == 11;
             a.prefs.desk.clear();
+            shown::keep(&a.prefs);
             a.prefs.save();
         }
         14 => {
             a.prefs.hide_desktop_icons = !a.prefs.hide_desktop_icons;
+            shown::keep(&a.prefs);
             a.prefs.save();
         }
         21..=23 => {
             a.prefs.desktop_sort = (cmd - 21) as u8;
             a.prefs.desk.clear();
             sort_desktop(&mut a.desktop, a.prefs.desktop_sort);
+            shown::keep(&a.prefs);
             a.prefs.save();
         }
         31 | 32 => {
@@ -2321,11 +2407,15 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             if let Some(mut a) = APP.get().and_then(|app| app.try_lock().ok()) {
                 a.screen_changed();
             }
+            BACKGROUND_CHANGED.store(true, Ordering::Relaxed);
             0
         }
         WM_SETTINGCHANGE | WM_TIMECHANGE if kind == 0 => {
             clock::refresh();
             options::refresh();
+            shown::refresh();
+            appearance::refresh();
+            BACKGROUND_CHANGED.store(true, Ordering::Relaxed);
             InvalidateRect(h, null(), 0);
             DefWindowProcW(h, m, w, l)
         }
@@ -2563,6 +2653,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                             }
                         }
                         tray::tick(&a);
+                        background::tick(&a.prefs.background);
                         if a.notice != 0 && a.notice_time.elapsed() > Duration::from_secs(4) {
                             DestroyWindow(a.notice as HWND);
                             a.notice = 0;
@@ -2586,6 +2677,10 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                             a.update_bar_shape();
                             InvalidateRect(a.bar as HWND, null(), 0);
                         }
+                        if BACKGROUND_CHANGED.swap(false, Ordering::Relaxed) {
+                            background::refresh(&a.prefs.background);
+                        }
+                        show_changes(&mut a);
                         a.animate_dock();
                         if a.widget.mode == 1 && a.widget.hwnd != 0 {
                             static LAST_FLAKE: OnceLock<Mutex<Instant>> = OnceLock::new();
@@ -3355,7 +3450,10 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                 show_power_menu(h);
                                 close_panel(h);
                                 a.menu = 0;
-                            } else if a.search.is_empty() && y >= 510 && y < 570 && x >= width - 160
+                            } else if a.search.is_empty()
+                                && shown::playing()
+                                && (510..570).contains(&y)
+                                && x >= width - 160
                             {
                                 let key = if x < width - 116 {
                                     VK_MEDIA_PREV_TRACK
@@ -3384,11 +3482,15 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                                 close_panel(h);
                                 a.menu = 0;
                             } else if a.search.is_empty() {
-                                if y >= 150 && y < 432 {
+                                if y >= 150 {
                                     let col = (x - 22) / 114;
                                     let row = (y - 150) / 100;
                                     if x >= 22 && col >= 0 && col < 5 {
-                                        if let Some(it) = a.pins.get((row * 5 + col) as usize) {
+                                        let at = (row * 5 + col) as usize;
+                                        if at >= a.shown_pins() {
+                                            return 0;
+                                        }
+                                        if let Some(it) = a.pins.get(at) {
                                             launch_item(it.clone());
                                             close_panel(h);
                                             a.menu = 0
@@ -3744,7 +3846,7 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                             a.menu = 0;
                         } else if current >= 2 {
                             if a.search.is_empty() {
-                                let n = a.pins.len().min(12);
+                                let n = a.shown_pins();
                                 if current < 2 + n {
                                     launch_item(a.pins[current - 2].clone());
                                     close_panel(h);
@@ -3790,17 +3892,14 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                         } else if w == 39 {
                             (current + 1) % count
                         } else if w == 38 {
-                            if a.search.is_empty()
-                                && current >= 7
-                                && current < 2 + a.pins.len().min(12)
-                            {
+                            if a.search.is_empty() && current >= 7 && current < 2 + a.shown_pins() {
                                 current - 5
                             } else {
                                 current.saturating_sub(1)
                             }
                         } else if a.search.is_empty()
                             && current >= 2
-                            && current < 2 + a.pins.len().min(12)
+                            && current < 2 + a.shown_pins()
                         {
                             (current + 5).min(count - 1)
                         } else {
@@ -4371,6 +4470,7 @@ fn main() {
         let kept = settings_view::Options::load();
         ui::set_language(kept.language());
         options::start(kept.bar);
+        appearance::use_dark_colors();
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if std::env::args().any(|a| a == "--spotlight-demo" || a == "--windows-demo") {
             let windows = std::env::args().any(|a| a == "--windows-demo");

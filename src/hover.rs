@@ -55,7 +55,7 @@ impl App {
     fn menu_parts(&self, w: i32) -> Vec<R> {
         let mut parts = vec![r(w - 52, 16, 34, 34), r(w - 96, 594, 76, 36)];
         if self.search.is_empty() {
-            parts.extend((0..self.pins.len().min(12)).map(pin_part));
+            parts.extend((0..self.shown_pins()).map(pin_part));
         } else {
             let found =
                 platform::results(&self.search, &self.catalog, &self.desktop, &quick_items());

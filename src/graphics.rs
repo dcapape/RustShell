@@ -151,6 +151,8 @@ pub struct Surface {
     pub h: i32,
     bits: *mut u8,
     fonts: HashMap<(i32, i32, &'static str), HFONT>,
+    /// Whether its colors are changed to those that are chosen.
+    pub themed: bool,
 }
 impl Drop for Surface {
     fn drop(&mut self) {
@@ -197,6 +199,7 @@ impl Surface {
                 h,
                 bits: bits.cast(),
                 fonts: HashMap::new(),
+                themed: false,
             })
         }
     }
@@ -223,7 +226,16 @@ impl Surface {
             image::ColorType::Rgba8,
         );
     }
+    fn toned(&self, c: u32) -> u32 {
+        match self.themed {
+            true => appearance::fill(c),
+            false => c,
+        }
+    }
     pub fn fill(&self, b: R, c: u32) {
+        self.fill_exact(b, self.toned(c));
+    }
+    fn fill_exact(&self, b: R, c: u32) {
         unsafe {
             let brush = GetStockObject(DC_BRUSH);
             SetDCBrushColor(self.dc, color(c));
@@ -231,6 +243,7 @@ impl Surface {
         }
     }
     pub fn round(&mut self, b: R, rad: i32, c: u32) {
+        let c = self.toned(c);
         let v = b.raw();
         let (x0, y0, x1, y1) = (
             v.left.max(0),
@@ -246,7 +259,7 @@ impl Surface {
             .min((v.right - v.left) / 2)
             .min((v.bottom - v.top) / 2);
         if radius <= 0 {
-            self.fill(b, c);
+            self.fill_exact(b, c);
             return;
         }
         let width = self.w;
@@ -289,6 +302,7 @@ impl Surface {
         }
     }
     pub fn blend_round(&mut self, b: R, rad: i32, c: u32, opacity: u32) {
+        let c = self.toned(c);
         let v = b.raw();
         let radius = px(rad)
             .max(0)
@@ -423,6 +437,7 @@ impl Surface {
                 std::borrow::Cow::Borrowed(s)
             };
             let t = wide(&displayed);
+            let c = if self.themed { appearance::ink(c) } else { c };
             SetTextColor(self.dc, color(c));
             DrawTextW(
                 self.dc,
@@ -553,6 +568,7 @@ impl Surface {
         }
     }
     pub fn tint(&mut self, b: R, col: u32, opacity: u32) {
+        let col = self.toned(col);
         let rect = b.raw();
         let (w, h) = (self.w, self.h);
         let data = self.bytes();

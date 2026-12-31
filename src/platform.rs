@@ -479,7 +479,8 @@ pub fn cell(p: &Preferences) -> (i32, i32) {
         (98, 96)
     }
 }
-pub fn wallpaper(w: i32, h: i32, custom: &str) -> Option<Pixels> {
+/// The file that the system says, or nothing.
+pub fn system_wallpaper() -> String {
     let mut file = [0; 32768];
     unsafe {
         SystemParametersInfoW(
@@ -489,35 +490,14 @@ pub fn wallpaper(w: i32, h: i32, custom: &str) -> Option<Pixels> {
             0,
         );
     }
-    let paths = [
-        PathBuf::from(custom),
-        PathBuf::from(from_wide(&file)),
+    from_wide(&file)
+}
+/// Those of Windows, for when none has been chosen.
+pub fn usual_wallpapers() -> [PathBuf; 2] {
+    [
         roaming().join(r"Microsoft\Windows\Themes\TranscodedWallpaper"),
         windows().join(r"Web\Wallpaper\Windows\img0.jpg"),
-    ];
-    for p in paths {
-        if !p.is_file() {
-            continue;
-        }
-        let Ok(reader) = image::ImageReader::open(p).and_then(|r| r.with_guessed_format()) else {
-            continue;
-        };
-        if let Ok(img) = reader.decode() {
-            let mut pixels = img
-                .resize_to_fill(w as u32, h as u32, image::imageops::FilterType::Triangle)
-                .into_rgba8()
-                .into_raw();
-            for c in pixels.chunks_exact_mut(4) {
-                c.swap(0, 2)
-            }
-            return Some(Pixels {
-                w,
-                h,
-                bytes: pixels,
-            });
-        }
-    }
-    None
+    ]
 }
 pub fn quick_items() -> Vec<Item> {
     let mut items = vec![
@@ -721,7 +701,7 @@ pub fn arke_folder(path: &str) -> bool {
     cmd.spawn().is_ok()
 }
 /// The pages that the settings window of mi-os has, by the names of Windows.
-const SETTINGS: [&str; 14] = [
+const SETTINGS: [&str; 21] = [
     "ms-settings:",
     "ms-settings:dateandtime",
     "ms-settings:regionlanguage",
@@ -734,6 +714,13 @@ const SETTINGS: [&str; 14] = [
     "ms-settings:bluetooth",
     "ms-settings:sound",
     "ms-settings:apps-volume",
+    "ms-settings:display",
+    "ms-settings:personalization",
+    "ms-settings:personalization-background",
+    "ms-settings:personalization-colors",
+    "ms-settings:personalization-start",
+    "ms-settings:colors",
+    "ms-settings:themes",
     "ms-settings:taskbar",
     "ms-settings:about",
 ];

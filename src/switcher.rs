@@ -78,12 +78,16 @@ impl Switcher {
             hovered: None,
         }
     }
+    /// What is behind it, from the picture of the desktop.
+    pub fn set_wall(&mut self, wall: Option<&Pixels>) {
+        self.wall = wall.and_then(|w| snipping::wallpaper_blur_with(w, self.theme.blur.max(1)));
+        self.default_wall = self.wall.clone();
+    }
     pub unsafe fn pool(&mut self, wall: Option<&Pixels>) {
         if self.panel != 0 {
             return;
         }
-        self.wall = wall.and_then(|w| snipping::wallpaper_blur_with(w, self.theme.blur.max(1)));
-        self.default_wall = self.wall.clone();
+        self.set_wall(wall);
         for (kind, slot) in [(11, &mut self.background), (4, &mut self.panel)] {
             let h = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -773,7 +777,7 @@ impl Switcher {
             let task = card.task();
             let selected = i == self.index;
             if selected {
-                c.blend_round(b, 20, t.accent, 90);
+                c.blend_round(b, 20, t.shown_accent(), 90);
                 c.blend_round(b.inset(2), 18, t.surface, 94);
             } else {
                 c.blend_round(b, 19, t.border, 16);

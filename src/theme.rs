@@ -34,6 +34,15 @@ impl Default for Theme {
     }
 }
 impl Theme {
+    /// The accent, which is that of the system if this one has none of its own.
+    pub fn shown_accent(&self) -> u32 {
+        match appearance::own_accent() {
+            Some(accent) if self.accent == Self::default().accent => {
+                appearance::mix(WHITE, accent, 20)
+            }
+            _ => self.accent,
+        }
+    }
     pub fn load() -> Self {
         let mut t = Self::default();
         let paths = [

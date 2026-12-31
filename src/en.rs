@@ -77,6 +77,7 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Yenile" => "Refresh",
         "Masaüstü ayarları" => "Desktop settings",
         "Tümünü seç" => "Select all",
+        "Sonraki arka plan" => "Next background",
         "Seçilenlerin yollarını kopyala" => "Copy selected paths",
         "Masaüstü" => "Desktop",
         "İndirilenler" => "Downloads",

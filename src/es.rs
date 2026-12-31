@@ -89,6 +89,7 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Yenile" => "Actualizar",
         "Masaüstü ayarları" => "Ajustes del escritorio",
         "Tümünü seç" => "Seleccionar todo",
+        "Sonraki arka plan" => "Siguiente fondo",
         "Seçilenlerin yollarını kopyala" => "Copiar las rutas elegidas",
         "Masaüstü" => "Escritorio",
         "İndirilenler" => "Descargas",
