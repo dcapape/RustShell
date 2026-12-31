@@ -1,7 +1,7 @@
 //! The Windows style taskbar: where it is, where each part goes, how it looks and its menu.
 use super::*;
 use serde::Deserialize;
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicBool, AtomicU8};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Side {
@@ -759,6 +759,114 @@ pub unsafe fn show_context(a: &mut App) {
         SETTINGS => {
             platform::shell_open("ms-settings:taskbar", "", "");
         }
+        _ => (),
+    }
+}
+
+/// The menu of Windows+X and of the right button on Start. Asked for again, it goes away.
+///
+/// The menu runs its own message loop, so nothing is locked while it is open.
+pub unsafe fn show_quick_menu(bar: HWND) {
+    const SYSTEM: usize = 1;
+    const NETWORK: usize = 2;
+    const TERMINAL: usize = 3;
+    const ELEVATED: usize = 4;
+    const MANAGER: usize = 5;
+    const SETTINGS: usize = 6;
+    const FILES: usize = 7;
+    const SEARCH: usize = 8;
+    const OFF: usize = 9;
+    const RESTART: usize = 10;
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    let Some(app) = APP.get() else { return };
+    if OPEN.load(Ordering::Relaxed) {
+        EndMenu();
+        return;
+    }
+    let Ok(mut a) = app.try_lock() else { return };
+    if a.menu != 0 {
+        close_panel(a.menu as HWND);
+        a.menu = 0;
+    }
+    let mut window: RECT = zeroed();
+    GetWindowRect(bar, &mut window);
+    let (x, y) = match a.bar_layout().place(Part::Start) {
+        _ if a.settings.options.mac_bar => (px(a.start(screen().0)), window.top),
+        Some(b) => (window.left + px(b.x), window.top + px(b.y)),
+        None => (window.left, window.top),
+    };
+    let side = match a.settings.options.mac_bar {
+        true => Side::Bottom,
+        false => a.choices().side,
+    };
+    drop(a);
+    let (x, y, align) = match side {
+        Side::Bottom => (x, window.top, TPM_BOTTOMALIGN),
+        Side::Top => (x, window.bottom, TPM_TOPALIGN),
+        Side::Left => (window.right, y, TPM_LEFTALIGN),
+        Side::Right => (window.left, y, TPM_RIGHTALIGN),
+    };
+
+    let menu = CreatePopupMenu();
+    let power = CreatePopupMenu();
+    for (id, label) in [(OFF, "Bilgisayarı kapat"), (RESTART, "Yeniden başlat")] {
+        AppendMenuW(power, MF_STRING, id, ui::wide(label).as_ptr());
+    }
+    for (id, label) in [
+        (SYSTEM, "Sistem"),
+        (NETWORK, "Ağ bağlantıları"),
+        (0, ""),
+        (TERMINAL, "Terminal"),
+        (ELEVATED, "Terminal (Yönetici)"),
+        (0, ""),
+        (MANAGER, "Görev Yöneticisi"),
+        (SETTINGS, "Ayarlar"),
+        (FILES, "Dosya Gezgini"),
+        (SEARCH, "Ara"),
+        (0, ""),
+    ] {
+        match id {
+            0 => AppendMenuW(menu, MF_SEPARATOR, 0, null()),
+            _ => AppendMenuW(menu, MF_STRING, id, ui::wide(label).as_ptr()),
+        };
+    }
+    AppendMenuW(menu, MF_POPUP, power as usize, ui::wide("Güç").as_ptr());
+    SetForegroundWindow(bar);
+    OPEN.store(true, Ordering::Relaxed);
+    let choice = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | align,
+        x,
+        y,
+        0,
+        bar,
+        null(),
+    ) as usize;
+    OPEN.store(false, Ordering::Relaxed);
+    DestroyMenu(menu);
+    match choice {
+        SYSTEM => {
+            platform::shell_open("ms-settings:about", "", "");
+        }
+        NETWORK => {
+            platform::shell_open("ms-settings:network-status", "", "");
+        }
+        TERMINAL => platform::launch_background(Item::new("Terminal", platform::terminal())),
+        ELEVATED => platform::elevated_terminal(),
+        MANAGER => {
+            PostMessageW(bar, WM_APP + 20, 0, 0);
+        }
+        SETTINGS => open_settings(),
+        FILES => {
+            platform::arke_folder("");
+        }
+        SEARCH => {
+            if let Ok(mut a) = app.try_lock() {
+                show_search(&mut a);
+            }
+        }
+        OFF => ask_power(bar, true),
+        RESTART => ask_power(bar, false),
         _ => (),
     }
 }

@@ -55,6 +55,9 @@ pub fn word(s: &str) -> Option<&'static str> {
         }
         "Bilgisayarı kapat" => "Apagar",
         "Yeniden başlat" => "Reiniciar",
+        "Sistem" => "Sistema",
+        "Ağ bağlantıları" => "Conexiones de red",
+        "Terminal (Yönetici)" => "Terminal (administrador)",
         "Güç" => "Energía",
         "Bilgisayar kapatılsın mı? Açık çalışmalarınızı kaydedin." => {
             "¿Apagar el equipo? Guarda antes lo que tengas abierto."

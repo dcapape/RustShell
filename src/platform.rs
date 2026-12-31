@@ -823,6 +823,13 @@ pub fn run_input(line: &str) -> bool {
         shell_open(exe, args.trim(), "open")
     }
 }
+/// A terminal with the rights of an administrator. Windows asks for permission first.
+pub fn elevated_terminal() {
+    std::thread::spawn(|| {
+        let _co = Com::init();
+        shell_open(&terminal(), "", "runas");
+    });
+}
 pub fn launch_background(item: Item) {
     std::thread::spawn(move || {
         let _co = Com::init();

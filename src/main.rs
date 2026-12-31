@@ -1484,6 +1484,10 @@ unsafe extern "system" fn keyboard_hook(code: i32, w: WPARAM, l: LPARAM) -> LRES
                 PostMessageW(bar, WM_APP + 22, 0, 0);
                 return 1;
             }
+            if key.vkCode == 0x58 && WIN_DOWN.load(Ordering::Relaxed) {
+                PostMessageW(bar, WM_APP + 33, 0, 0);
+                return 1;
+            }
             if key.vkCode == VK_ESCAPE as u32
                 && GetAsyncKeyState(VK_CONTROL as i32) < 0
                 && GetAsyncKeyState(VK_SHIFT as i32) < 0
@@ -2385,6 +2389,10 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                     show_menu(&mut a);
                 }
             }
+            0
+        }
+        m if m == WM_APP + 33 && kind == 0 => {
+            bar::show_quick_menu(h);
             0
         }
         m if m == WM_APP + 26 && kind == 0 => {
@@ -3489,11 +3497,15 @@ unsafe extern "system" fn wnd(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                         return 0;
                     }
                     let layout = a.bar_layout();
-                    if let Some((Part::Slot(i), _)) = layout.part(x, y) {
-                        let slot = layout.slots[i].clone();
-                        pin_context(&mut a, slot.item, slot.hwnd, h);
-                    } else {
-                        bar::show_context(&mut a);
+                    match layout.part(x, y) {
+                        Some((Part::Slot(i), _)) => {
+                            let slot = layout.slots[i].clone();
+                            pin_context(&mut a, slot.item, slot.hwnd, h);
+                        }
+                        Some((Part::Start, _)) => {
+                            PostMessageW(h, WM_APP + 33, 0, 0);
+                        }
+                        _ => bar::show_context(&mut a),
                     }
                 }
             }
@@ -4041,10 +4053,15 @@ unsafe fn show_power_menu(owner: HWND) {
         null(),
     );
     DestroyMenu(menu);
-    if choice != 1 && choice != 2 {
-        return;
+    match choice {
+        1 => ask_power(owner, true),
+        2 => ask_power(owner, false),
+        _ => (),
     }
-    let prompt = if choice == 1 {
+}
+/// Turns the computer off, or restarts it, if it is confirmed.
+unsafe fn ask_power(owner: HWND, off: bool) {
+    let prompt = if off {
         "Bilgisayar kapatılsın mı? Açık çalışmalarınızı kaydedin."
     } else {
         "Bilgisayar yeniden başlatılsın mı? Açık çalışmalarınızı kaydedin."
@@ -4064,7 +4081,7 @@ unsafe fn show_power_menu(owner: HWND) {
         .join("System32")
         .join("shutdown.exe");
     if let Err(e) = std::process::Command::new(exe)
-        .args([if choice == 1 { "/s" } else { "/r" }, "/t", "0"])
+        .args([if off { "/s" } else { "/r" }, "/t", "0"])
         .spawn()
     {
         let msg = ui::wide(&format!("Güç işlemi başlatılamadı. {e}"));

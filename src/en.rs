@@ -43,6 +43,9 @@ pub fn word(s: &str) -> Option<&'static str> {
         }
         "Bilgisayarı kapat" => "Shut down",
         "Yeniden başlat" => "Restart",
+        "Sistem" => "System",
+        "Ağ bağlantıları" => "Network connections",
+        "Terminal (Yönetici)" => "Terminal (Administrator)",
         "Güç" => "Power",
         "Bilgisayar kapatılsın mı? Açık çalışmalarınızı kaydedin." => {
             "Shut down the PC? Save your open work."
