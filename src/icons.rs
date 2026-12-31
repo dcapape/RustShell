@@ -381,7 +381,7 @@ unsafe fn window_icon(h: HWND) -> Option<Pixels> {
     }
     None
 }
-/// El icono de los programas de mi-os que no llevan uno dentro.
+/// El icono de los programas de windrost que no llevan uno dentro.
 unsafe fn own_icon(path: &str) -> Option<Pixels> {
     if let Some(program) = platform::behind(path) {
         return binary_icon(&program.to_string_lossy(), 0);
@@ -449,7 +449,7 @@ pub fn read(src: &Source) -> Option<(Pixels, &'static str)> {
                 return Some((v, "EXE"));
             }
             if let Some(v) = own_icon(path) {
-                return Some((v, "mi-os"));
+                return Some((v, "windrost"));
             }
         }
         if !path.is_empty() {

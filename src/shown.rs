@@ -1,5 +1,5 @@
 //! What is chosen of the desktop and of Start. It is in the registry, where the settings window of
-//! mi-os changes it: what Windows has too, under its names, and the rest under our own.
+//! windrost changes it: what Windows has too, under its names, and the rest under our own.
 use super::*;
 use std::sync::atomic::AtomicBool;
 

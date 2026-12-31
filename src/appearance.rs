@@ -33,7 +33,7 @@ pub fn refresh() {
         CHANGED.store(true, Ordering::Relaxed);
     }
 }
-/// In mi-os, the menus and the messages are dark only if the program says that it knows how to be.
+/// In windrost, the menus and the messages are dark only if the program says that it knows how to be.
 pub fn use_dark_colors() {
     unsafe {
         let library = GetModuleHandleW(wide("user32.dll").as_ptr());

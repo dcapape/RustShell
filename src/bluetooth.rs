@@ -1,5 +1,5 @@
 //! The Bluetooth radio and the paired devices, which the taskbar shows if there is a radio. What
-//! Windows does not let programs do, which is turning it on and connecting, mi-os gives with
+//! Windows does not let programs do, which is turning it on and connecting, windrost gives with
 //! functions of its own.
 use super::*;
 use std::ffi::{c_void, CStr};
@@ -89,7 +89,7 @@ struct Search {
     radio: HANDLE,
 }
 
-/// A function of the library, or one of those of mi-os. `T` has to be its type.
+/// A function of the library, or one of those of windrost. `T` has to be its type.
 unsafe fn function<T: Copy>(module: HMODULE, name: &CStr) -> Option<T> {
     const { assert!(size_of::<T>() == size_of::<usize>()) };
     let address = GetProcAddress(module, name.as_ptr().cast())?;

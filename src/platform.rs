@@ -25,7 +25,7 @@ pub fn system(file: &str) -> String {
         .to_string_lossy()
         .into_owned()
 }
-/// Where the package manager of mi-os installs, and where it did before.
+/// Where the package manager of windrost installs, and where it did before.
 const GESTOR: &str = r"C:\Program Files\Gestor\";
 const OLD_GESTOR: &str = r"C:\Apps\";
 pub fn arke() -> String {
@@ -35,7 +35,7 @@ pub fn use_arke() -> bool {
     Path::new(&arke()).is_file()
 }
 pub fn terminal() -> String {
-    // En mi-os, sin argumentos abre el intérprete de comandos en una ventana.
+    // En windrost, sin argumentos abre el intérprete de comandos en una ventana.
     system("consola.exe")
 }
 pub fn registry_editor() -> String {
@@ -48,7 +48,7 @@ pub fn rustyard() -> String {
         .to_string_lossy()
         .into_owned()
 }
-/// The web browser, where the package manager of mi-os puts it.
+/// The web browser, where the package manager of windrost puts it.
 pub fn sanderling() -> String {
     format!(r"{GESTOR}sanderling\sanderling.exe")
 }
@@ -70,7 +70,7 @@ pub fn task_manager() -> String {
         .to_string_lossy()
         .into_owned()
 }
-/// El programa que mi-os trae detrás de un lanzador, que no tiene ni sus iconos ni sus
+/// El programa que windrost trae detrás de un lanzador, que no tiene ni sus iconos ni sus
 /// ventanas.
 pub fn behind(target: &str) -> Option<PathBuf> {
     let name = Path::new(target)
@@ -113,7 +113,7 @@ pub fn desktop_dir() -> String {
 pub fn profile() -> String {
     std::env::var("USERPROFILE").unwrap_or_default()
 }
-/// Older versions of mi-os had no `LOCALAPPDATA`, so the settings ended up in the root of the disk.
+/// Older versions of windrost had no `LOCALAPPDATA`, so the settings ended up in the root of the disk.
 pub fn move_old_settings() {
     const FILES: [&str; 6] = [
         "layout.json",
@@ -521,7 +521,7 @@ pub fn quick_items() -> Vec<Item> {
     items.retain(|it| it.target.starts_with("ms-settings:") || Path::new(&it.target).exists());
     items
 }
-/// The programs with windows that the package manager of mi-os has installed, each one in its folder.
+/// The programs with windows that the package manager of windrost has installed, each one in its folder.
 /// The ones from before it made shortcuts have none.
 fn installed_apps() -> Vec<Item> {
     let has_windows = |path: &Path| {
@@ -700,7 +700,7 @@ pub fn arke_folder(path: &str) -> bool {
     }
     cmd.spawn().is_ok()
 }
-/// The pages that the settings window of mi-os has, by the names of Windows.
+/// The pages that the settings window of windrost has, by the names of Windows.
 const SETTINGS: [&str; 21] = [
     "ms-settings:",
     "ms-settings:dateandtime",
@@ -732,9 +732,11 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
     if path.trim().is_empty() {
         return false;
     }
-    if path.starts_with("ms-settings:") {
+    // The system knows who has the page of the updates.
+    let is_updates = path.starts_with("ms-settings:windowsupdate");
+    if path.starts_with("ms-settings:") && !is_updates {
         if !open_settings(path) {
-            message("Bu ayarlar mi-os'ta henüz yok.");
+            message("Bu ayarlar windrost'ta henüz yok.");
         }
         return true;
     }
