@@ -736,7 +736,7 @@ pub fn shell_open(path: &str, args: &str, verb: &str) -> bool {
     let is_updates = path.starts_with("ms-settings:windowsupdate");
     if path.starts_with("ms-settings:") && !is_updates {
         if !open_settings(path) {
-            message("Bu ayarlar windrost'ta henüz yok.");
+            message("Bu ayarlar henüz yok.");
         }
         return true;
     }
