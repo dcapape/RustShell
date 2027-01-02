@@ -41,6 +41,10 @@ pub fn word(s: &str) -> Option<&'static str> {
         "Denetleme ve yükleme Windows Ayarları üzerinden yapılır." => {
             "Checking and installation take place in Windows Settings."
         }
+        "Oturumu kapat" => "Sign out",
+        "Oturum kapatılsın mı? Açık çalışmalarınızı kaydedin." => {
+            "Sign out? Save your open work."
+        }
         "Bilgisayarı kapat" => "Shut down",
         "Yeniden başlat" => "Restart",
         "Sistem" => "System",

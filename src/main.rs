@@ -4148,6 +4148,7 @@ unsafe fn show_power_menu(owner: HWND) {
     if menu.is_null() {
         return;
     }
+    AppendMenuW(menu, MF_STRING, 3, ui::wide("Oturumu kapat").as_ptr());
     AppendMenuW(menu, MF_STRING, 1, ui::wide("Bilgisayarı kapat").as_ptr());
     AppendMenuW(menu, MF_STRING, 2, ui::wide("Yeniden başlat").as_ptr());
     let mut pt: POINT = zeroed();
@@ -4163,17 +4164,33 @@ unsafe fn show_power_menu(owner: HWND) {
     );
     DestroyMenu(menu);
     match choice {
-        1 => ask_power(owner, true),
-        2 => ask_power(owner, false),
+        1 => ask_power(owner, Power::Off),
+        2 => ask_power(owner, Power::Restart),
+        3 => ask_power(owner, Power::SignOut),
         _ => (),
     }
 }
-/// Turns the computer off, or restarts it, if it is confirmed.
-unsafe fn ask_power(owner: HWND, off: bool) {
-    let prompt = if off {
-        "Bilgisayar kapatılsın mı? Açık çalışmalarınızı kaydedin."
-    } else {
-        "Bilgisayar yeniden başlatılsın mı? Açık çalışmalarınızı kaydedin."
+#[derive(Clone, Copy)]
+enum Power {
+    Off,
+    Restart,
+    SignOut,
+}
+/// Turns the computer off, restarts it, or signs out, if it is confirmed.
+unsafe fn ask_power(owner: HWND, what: Power) {
+    let (prompt, arguments): (_, &[&str]) = match what {
+        Power::Off => (
+            "Bilgisayar kapatılsın mı? Açık çalışmalarınızı kaydedin.",
+            &["/s", "/t", "0"],
+        ),
+        Power::Restart => (
+            "Bilgisayar yeniden başlatılsın mı? Açık çalışmalarınızı kaydedin.",
+            &["/r", "/t", "0"],
+        ),
+        Power::SignOut => (
+            "Oturum kapatılsın mı? Açık çalışmalarınızı kaydedin.",
+            &["/l"],
+        ),
     };
     if MessageBoxW(
         null_mut(),
@@ -4190,7 +4207,7 @@ unsafe fn ask_power(owner: HWND, off: bool) {
         .join("System32")
         .join("shutdown.exe");
     if let Err(e) = std::process::Command::new(exe)
-        .args([if off { "/s" } else { "/r" }, "/t", "0"])
+        .args(arguments)
         .spawn()
     {
         let msg = ui::wide(&format!("Güç işlemi başlatılamadı. {e}"));

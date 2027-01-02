@@ -777,6 +777,7 @@ pub unsafe fn show_quick_menu(bar: HWND) {
     const SEARCH: usize = 8;
     const OFF: usize = 9;
     const RESTART: usize = 10;
+    const SIGN_OUT: usize = 11;
     static OPEN: AtomicBool = AtomicBool::new(false);
     let Some(app) = APP.get() else { return };
     if OPEN.load(Ordering::Relaxed) {
@@ -809,7 +810,11 @@ pub unsafe fn show_quick_menu(bar: HWND) {
 
     let menu = CreatePopupMenu();
     let power = CreatePopupMenu();
-    for (id, label) in [(OFF, "Bilgisayarı kapat"), (RESTART, "Yeniden başlat")] {
+    for (id, label) in [
+        (SIGN_OUT, "Oturumu kapat"),
+        (OFF, "Bilgisayarı kapat"),
+        (RESTART, "Yeniden başlat"),
+    ] {
         AppendMenuW(power, MF_STRING, id, ui::wide(label).as_ptr());
     }
     for (id, label) in [
@@ -865,8 +870,9 @@ pub unsafe fn show_quick_menu(bar: HWND) {
                 show_search(&mut a);
             }
         }
-        OFF => ask_power(bar, true),
-        RESTART => ask_power(bar, false),
+        SIGN_OUT => ask_power(bar, Power::SignOut),
+        OFF => ask_power(bar, Power::Off),
+        RESTART => ask_power(bar, Power::Restart),
         _ => (),
     }
 }
